@@ -234,6 +234,8 @@ GATE_SITE = "trip"
 GATE_SKEW_SEC = 300
 GATE_LABEL_MAX = 40
 _GATE_B64_RE = re.compile(r"^[A-Za-z0-9_-]+$")
+_GATE_TS_RE = re.compile(r"[0-9]{1,12}", re.ASCII)
+_GATE_SIG_RE = re.compile(r"[0-9a-f]{64}", re.ASCII)
 
 
 def _load_gate_key() -> bytes:
@@ -284,7 +286,9 @@ def gate_user(request: Request) -> str | None:
     if len(parts) != 5:
         return None
     ver, ts_str, site, b64_label, sig = parts
-    if ver != "v1" or site != GATE_SITE or not ts_str.isdigit():
+    if ver != "v1" or site != GATE_SITE:
+        return None
+    if not _GATE_TS_RE.fullmatch(ts_str) or not _GATE_SIG_RE.fullmatch(sig):
         return None
     if abs(time.time() - int(ts_str)) > GATE_SKEW_SEC:
         return None

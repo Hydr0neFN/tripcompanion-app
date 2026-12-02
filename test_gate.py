@@ -168,6 +168,26 @@ class GateAuthTests(unittest.TestCase):
         self.assertTrue(r.json()["gate"])
         self.assertEqual(r.json()["user"], "Bob")
 
+    def test_shared_gate_vector(self):
+        os.environ["TRIPCOMPANION_GATE_KEY"] = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        payload = "v1.1800000000.trip.QWxpY2U"
+        sig = "610123629ace863e5413ff77f33263abe332110ac0b794b2baf41db01b017654"
+        with patch.object(main.time, "time", return_value=1800000000):
+            r = self.client.get("/api/auth", headers={"X-HGN-Gate": f"{payload}.{sig}"})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json(), {"authed": True, "gate": True, "user": "Alice", "pin_len": main.PIN_LEN})
+
+    def test_non_ascii_header_fields_fall_back_to_pin(self):
+        now = 1800000000
+        hdr = make_gate_header(self.key_hex, ts=now)
+        bad_ts = hdr.replace(f".{now}.", ".\xb2.", 1)
+        bad_sig = hdr[:-1] + "\xb2"
+        with patch.object(main.time, "time", return_value=now):
+            for field, bad_hdr in (("timestamp", bad_ts), ("signature", bad_sig)):
+                with self.subTest(field=field):
+                    r = self.client.get("/api/state", headers=[(b"X-HGN-Gate", bad_hdr.encode("latin-1"))])
+                    self.assertEqual(r.status_code, 401)
+
     def test_wrong_hmac_ignored(self):
         hdr = make_gate_header(self.key_hex, sig_override="0" * 64)
         self.assertFalse(self.client.get("/api/auth", headers={"X-HGN-Gate": hdr}).json()["authed"])
