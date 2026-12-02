@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """tripcompanion — a phone-first trip timeline (FastAPI + SQLite, no build step)."""
+import base64
 import datetime
 import hashlib
 import hmac
@@ -229,13 +230,84 @@ def renew_session(request: Request, resp) -> None:
         issue_session(request, resp)
 
 
-def is_authed(request: Request) -> bool:
+GATE_SITE = "trip"
+GATE_SKEW_SEC = 300
+GATE_LABEL_MAX = 40
+_GATE_B64_RE = re.compile(r"^[A-Za-z0-9_-]+$")
+
+
+def _load_gate_key() -> bytes:
+    """Load the hex HMAC key for X-HGN-Gate from TRIPCOMPANION_GATE_KEY_FILE or TRIPCOMPANION_GATE_KEY."""
+    raw = ""
+    key_file = os.environ.get("TRIPCOMPANION_GATE_KEY_FILE", "").strip()
+    if key_file:
+        try:
+            lines = pathlib.Path(key_file).read_text(encoding="utf-8").splitlines()
+            raw = lines[0].strip() if lines else ""
+        except OSError:
+            return b""
+    else:
+        raw = os.environ.get("TRIPCOMPANION_GATE_KEY", "").strip()
+    if not raw:
+        return b""
+    try:
+        return bytes.fromhex(raw)
+    except ValueError:
+        return b""
+
+
+def _decode_gate_label(b64_label: str) -> str | None:
+    if not _GATE_B64_RE.fullmatch(b64_label):
+        return None
+    try:
+        padded = b64_label + "=" * (-len(b64_label) % 4)
+        raw = base64.urlsafe_b64decode(padded.encode("ascii"))
+        if base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii") != b64_label:
+            return None
+        label = raw.decode("utf-8")
+    except (ValueError, UnicodeDecodeError):
+        return None
+    if not label or len(label) > GATE_LABEL_MAX:
+        return None
+    return label
+
+
+def gate_user(request: Request) -> str | None:
+    """Verify X-HGN-Gate signed by hgn-gate; return display label or None."""
+    key = _load_gate_key()
+    if not key:
+        return None
+    raw = request.headers.get("x-hgn-gate", "").strip()
+    if not raw:
+        return None
+    parts = raw.split(".")
+    if len(parts) != 5:
+        return None
+    ver, ts_str, site, b64_label, sig = parts
+    if ver != "v1" or site != GATE_SITE or not ts_str.isdigit():
+        return None
+    if abs(time.time() - int(ts_str)) > GATE_SKEW_SEC:
+        return None
+    if not _GATE_B64_RE.fullmatch(b64_label):
+        return None
+    payload = f"{ver}.{ts_str}.{site}.{b64_label}".encode("ascii")
+    expected = hmac.new(key, payload, hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(sig, expected):
+        return None
+    return _decode_gate_label(b64_label)
+
+
+def cookie_authed(request: Request) -> bool:
     """Cookie = '<expiry epoch>.<hmac>'. Stateless, so sessions survive a restart or redeploy —
     the PIN now gates viewing too, and a restart must not lock the whole family out mid-trip."""
     exp, _, sig = request.cookies.get(COOKIE, "").partition(".")
     if not exp.isdigit() or int(exp) < time.time():
         return False
     return hmac.compare_digest(sig, _sign(exp))
+
+
+def is_authed(request: Request) -> bool:
+    return gate_user(request) is not None or cookie_authed(request)
 
 
 FILE_LINK_DAYS = 2
@@ -285,7 +357,10 @@ def record_pin_fail(ip: str) -> None:
 
 @app.get("/api/auth")
 def auth_state(request: Request):
-    return jresp({"authed": is_authed(request), "pin_len": PIN_LEN})
+    user = gate_user(request)
+    if user is not None:
+        return jresp({"authed": True, "gate": True, "user": user, "pin_len": PIN_LEN})
+    return jresp({"authed": cookie_authed(request), "pin_len": PIN_LEN})
 
 
 @app.post("/api/auth")
@@ -314,7 +389,8 @@ def auth_logout(request: Request):
 
 @app.get("/api/state")
 def api_state(request: Request):
-    if not is_authed(request):
+    user = gate_user(request)
+    if user is None and not cookie_authed(request):
         return jresp({"error": "需要 PIN", "pin_len": PIN_LEN}, 401)
     now = now_madrid(request)
     con = db.connect()
@@ -337,7 +413,8 @@ def api_state(request: Request):
         "events": events,
         "night_prep": prep,
     })
-    renew_session(request, resp)
+    if user is None:
+        renew_session(request, resp)
     return resp
 
 

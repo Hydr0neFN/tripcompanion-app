@@ -66,8 +66,19 @@ button{font:inherit;color:inherit;cursor:pointer}
 .edit-toggle{
   background:var(--card2);border:1px solid var(--line);border-radius:999px;
   padding:min(.5rem,8px) min(1.1rem,18px);font-size:min(.95rem,20px);font-weight:600;color:var(--dim);
+  white-space:nowrap;flex-shrink:0;
 }
 .edit-toggle.on{background:var(--accent);border-color:var(--accent);color:#04121f}
+.gate-bar{display:flex;align-items:center;gap:min(.45rem,8px);min-width:0;flex-shrink:1}
+.gate-user{
+  font-size:min(.8rem,17px);color:var(--dim);white-space:nowrap;overflow:hidden;
+  text-overflow:ellipsis;max-width:7.5rem;
+}
+.gate-logout{
+  background:var(--card2);border:1px solid var(--line);border-radius:999px;
+  padding:min(.5rem,8px) min(.85rem,14px);font-size:min(.85rem,18px);font-weight:600;
+  color:var(--dim);white-space:nowrap;flex-shrink:0;
+}
 
 /* ---------------------------------------------------------------- timeline */
 /* 上下留白：第一張要能停到錨線，最後一張也要 */

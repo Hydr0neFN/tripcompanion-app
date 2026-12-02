@@ -138,6 +138,8 @@ Environment variables only — nothing about a specific trip is hardcoded.
 | `TRIPCOMPANION_PIN` | **none — the app refuses to start without it, and rejects the template value `CHANGEME`** | Shared PIN — unlocks viewing and editing. Digits-only (4–8) gets the keypad; anything else a text field. Changing it signs every device out. |
 | `TRIPCOMPANION_TITLE` | `旅程夥伴` | Name shown in the header and browser tab |
 | `TRIPCOMPANION_TZ` | `Europe/Madrid` | The trip's timezone; the whole timeline is pinned to it. Any IANA zone works — the editor's zone list is built from this plus whatever zones the data already uses, and the header clock is labelled from it. |
+| `TRIPCOMPANION_GATE_KEY_FILE` | **unset** (feature off) | Path to a file whose first line (stripped) is the hex HMAC-SHA256 key used to verify `X-HGN-Gate` headers from `hgn-gate`. |
+| `TRIPCOMPANION_GATE_KEY` | **unset** (feature off) | Inline hex HMAC key (used when `TRIPCOMPANION_GATE_KEY_FILE` is unset/empty). |
 
 ### Time travel
 
@@ -221,6 +223,15 @@ is short and numeric by design; it is not meant to stand alone on the open inter
 policy as the real boundary. Rate limiting uses a 10-minute
 sliding window: 10 failures per IP, with a much higher global backstop of 400, deliberately set so one
 attacker cannot lock every editor out by burning the shared counter.
+
+### Passkey gate (`hgn-gate`)
+
+When an authenticating reverse proxy (`hgn-gate`) sits in front of the app, set `TRIPCOMPANION_GATE_KEY_FILE`
+(path to a file holding the hex HMAC key on its first line) or `TRIPCOMPANION_GATE_KEY`. Requests carrying
+a valid `X-HGN-Gate: v1.<ts>.trip.<b64url_label>.<hex_hmac>` header (within ±300 s, signed with HMAC-SHA256
+over `v1.<ts>.trip.<b64url_label>`) are treated as unlocked editors without setting or requiring `tc_session`;
+the UI displays the label and a `登出` button posting to `/_hgn/logout`. Missing, invalid, or unconfigured
+headers are ignored and fall back to the PIN flow.
 
 ## Layout
 

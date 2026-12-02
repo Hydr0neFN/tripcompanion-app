@@ -16,7 +16,7 @@
   var DEBUG_NOW = qs.get("debug_now") || "";
 
   var state = { events: [], nightPrep: [], stale: false, liveAt: 0, rev: -1, editing: false, nowTs: 0, fetchedAt: 0,
-                clockLabel: "", tzChoices: [], tripTz: "" };
+                clockLabel: "", tzChoices: [], tripTz: "", gate: false, gateUser: "" };
   var PEEK = 8;                 // 焦點卡離頂欄的距離（px）。原本是 64，讓前一張露臉；那條被壓暗的殘影擋視線，已拿掉
   var focusEventId = null;      // 停在錨線上的那張 — 只換高亮，不動版面
   var expandedEventId = null;   // 真正展開內容的那張 — 只在捲動停止時才換
@@ -41,6 +41,9 @@
   var $fab = document.getElementById("nowFab");
   var $rail = document.getElementById("rail");
   var $editToggle = document.getElementById("editToggle");
+  var $gateBar = document.getElementById("gateBar");
+  var $gateUser = document.getElementById("gateUser");
+  var $gateLogout = document.getElementById("gateLogout");
   var $modal = document.getElementById("modal");
   var $modalTitle = document.getElementById("modalTitle");
   var $modalBody = document.getElementById("modalBody");
@@ -1137,6 +1140,28 @@
     tickClock();
   }
 
+  function renderGateUi() {
+    if (!$gateBar) return;
+    $gateBar.hidden = !state.gate;
+    $gateUser.textContent = state.gate ? state.gateUser : "";
+    if (state.gate) {
+      var pc = document.querySelector(".passcode");
+      if (pc) {
+        pc.remove();
+        document.documentElement.style.overflow = "";
+        document.body.style.overflow = "";
+      }
+    }
+  }
+
+  function syncAuth() {
+    return api("/api/auth").then(function (d) {
+      state.gate = !!(d && d.gate);
+      state.gateUser = state.gate ? (d.user || "") : "";
+      renderGateUi();
+    }).catch(function () { /* 沒網路時保留現狀 */ });
+  }
+
   function refresh(force) {
     return api("/api/state").then(function (d) {
       var at = Date.now();
@@ -1325,7 +1350,7 @@
   /* 網站鎖著時才會叫到這裡（refresh 拿到 401）。輪詢每 30 秒還會再叫一次，已經開著就別疊第二層。
      沒有「取消」：關掉只剩一片空白，沒意義。 */
   function openPin() {
-    if (document.querySelector(".passcode") || !$modal.hidden) return;
+    if (state.gate || document.querySelector(".passcode") || !$modal.hidden) return;
     if (!state.pinLen) { openPinForm(); return; }
     var len = state.pinLen, digits = "", busy = false;
     var ov = el("div", "passcode");
@@ -1422,6 +1447,7 @@
   }
 
   function openPinForm() {
+    if (state.gate) return;
     var body = openModal("編輯模式");
     var form = el("form");
     form.appendChild(el("div", "modal-hint", "輸入共用 PIN 解鎖；解鎖後可以查看與修改行程。"));
@@ -1448,6 +1474,15 @@
     });
     body.appendChild(form);
     setTimeout(function () { input.focus(); }, 50);
+  }
+
+  if ($gateLogout) {
+    $gateLogout.addEventListener("click", function () {
+      $gateLogout.disabled = true;
+      fetch("/_hgn/logout", { method: "POST", credentials: "same-origin", cache: "no-store" })
+        .then(function () { clearSaved(); location.reload(); })
+        .catch(function () { $gateLogout.disabled = false; toast("沒網路，沒完成。有訊號再試一次"); });
+    });
   }
 
   // 解鎖了就能編輯；這顆只切換本機的編輯介面，免得看行程時誤觸刪除
@@ -1584,9 +1619,9 @@
   window.addEventListener("pageshow", function () { syncTextSize(true); });
 
   document.addEventListener("visibilitychange", function () {
-    if (!document.hidden) { syncTextSize(true); refresh(false); }
+    if (!document.hidden) { syncTextSize(true); syncAuth(); refresh(false); }
   });
-  window.addEventListener("online", function () { refresh(false); });
+  window.addEventListener("online", function () { syncAuth(); refresh(false); });
   setInterval(function () { refresh(false); }, POLL_MS);
   setInterval(function () { render(); tickClock(); }, 15000);
   /* 離線也能打開：service worker 只快取 App 本體（見 sw.js） */
@@ -1596,5 +1631,6 @@
     });
   }
 
+  syncAuth();
   refresh(true);
 })();

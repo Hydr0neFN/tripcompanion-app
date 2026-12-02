@@ -71,6 +71,8 @@ TRIPCOMPANION_PIN=1234 .venv/bin/python -m uvicorn app.main:app --host 127.0.0.1
 | `TRIPCOMPANION_PIN` | **無預設值 —— 未設定或仍為範本值 `CHANGEME` 時程式拒絕啟動** | 共用 PIN 碼 —— 同時解鎖瀏覽與編輯權限。純數字（4–8 碼）會顯示數字鍵盤，其他格式則顯示文字輸入框。變更 PIN 碼會將所有裝置強制登出。 |
 | `TRIPCOMPANION_TITLE` | `旅程夥伴` | 顯示於頂端導覽列與瀏覽器分頁標題的旅程名稱 |
 | `TRIPCOMPANION_TZ` | `Europe/Madrid` | 旅程時區；整條時間軸固定以此時區為基準。支援任何 IANA 時區 —— 編輯器的時區選單會由此時區加上資料中已用到的時區組合而成，頁首時鐘標籤亦會由此時區動態產生。 |
+| `TRIPCOMPANION_GATE_KEY_FILE` | **未設定（功能關閉）** | 存放 hex HMAC-SHA256 金鑰的檔案路徑（讀取第一行並去除前後空白），用來驗證 `hgn-gate` 送來的 `X-HGN-Gate` 標頭。 |
+| `TRIPCOMPANION_GATE_KEY` | **未設定（功能關閉）** | 直接指定 hex HMAC 金鑰（在 `TRIPCOMPANION_GATE_KEY_FILE` 未設定或為空時使用）。 |
 
 ### 模擬時間測試（時光旅行）
 
@@ -124,6 +126,10 @@ PIN 碼未設定或仍為範本值 `CHANGEME` 時程式拒絕啟動。unit 以�
 > **所有內容都需要 PIN 碼，票券檔案也不例外。** 在裝置解鎖前，`/api/state` 會回應 401，且頁面標題在此之前保持為通用標題。`/files/<random>` 需要 PIN cookie，*或* `/api/state` 所給檔案連結上附帶的短效簽章（`?e=<expiry>&s=<hmac>`）：iOS 主畫面應用程式（home-screen apps）可能會在未共享其 cookie 的瀏覽器環境中開啟連結，只靠 cookie 會讓票券在那裡打不開。連結 1–2 天後失效，變更 PIN 碼也會立即失效，因此外洩或留在瀏覽紀錄中的網址無法再使用。若要上傳護照掃描檔或簽證等文件，仍請在 hostname 前端設定存取控制政策（Access Policy）。
 
 Session cookie 格式為 `<expiry>.<HMAC>`，以隨機產生的 `data/session.key` 結合 PIN 碼作為密鑰：服務重啟與重新部署後依然有效，且一旦變更 PIN 碼就會立即使所有裝置的 session 同步失效。共用 PIN 碼在設計上採用簡短的數字形式，並非設計用來單獨面對公開網路；請將存取控制政策視為真正的安全邊界。速率限制（Rate limiting）採用 10 分鐘滑動視窗：單一 IP 上限 10 次失敗，並設有較高（400 次）的全局總量防護門檻，刻意避免單一攻擊者耗盡共用計數器而導致所有編輯者被鎖定在外。
+
+### Passkey 閘道整合（`hgn-gate`）
+
+若前端有反向代理（`hgn-gate`）負責 Passkey 驗證，可設定 `TRIPCOMPANION_GATE_KEY_FILE`（檔案第一行放 hex HMAC 金鑰）或 `TRIPCOMPANION_GATE_KEY`。當請求帶有有效的 `X-HGN-Gate: v1.<ts>.trip.<b64url_label>.<hex_hmac>` 標頭（時間差 ±300 秒內、以 HMAC-SHA256 驗證 `v1.<ts>.trip.<b64url_label>`）時，系統會直接視為已解鎖的編輯者，不需也不會寫入 `tc_session`；介面會顯示使用者名稱與可向 `/_hgn/logout` 送出 POST 的「登出」按鈕。若未設定金鑰或標頭無效，則直接忽略並退回原本的 PIN 碼流程。
 
 ## 專案結構
 

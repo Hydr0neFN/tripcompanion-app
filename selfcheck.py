@@ -7,7 +7,9 @@
     python selfcheck.py
 """
 import datetime
+import io
 import sys
+import unittest
 from zoneinfo import ZoneInfo
 
 from app.schema import CATEGORIES, valid_tz
@@ -100,6 +102,21 @@ print(f"期間：{parsed[0][0]:%Y-%m-%d %H:%M} → {parsed[-1][0]:%Y-%m-%d %H:%M
 print(f"主行程連續段：{trip[0]} → {trip[-1]}（{len(trip)} 天）")
 print(f"用到的時區：{', '.join(sorted({p[7] for p in parsed}))}")
 print(f"分類分佈：{', '.join(f'{c}×{sum(1 for p in parsed if p[6] == c)}' for c in sorted(CATEGORIES))}")
+try:
+    import fastapi  # noqa: F401
+    import test_gate
+except ImportError:
+    test_gate = None
+
+if test_gate is not None:
+    suite = unittest.defaultTestLoader.loadTestsFromTestCase(test_gate.GateAuthTests)
+    buf = io.StringIO()
+    res = unittest.TextTestRunner(stream=buf, verbosity=1).run(suite)
+    print(f"auth/gate 測試：{res.testsRun} 項，{'通過' if res.wasSuccessful() else '失敗'}")
+    if not res.wasSuccessful():
+        for test, tb in res.failures + res.errors:
+            errors.append(f"test_gate {test.id()}: {tb.splitlines()[-1]}")
+
 for w in warnings:
     print("  ! " + w)
 for e in errors:
