@@ -394,6 +394,7 @@ textarea{min-height:5rem;resize:vertical}
   border-bottom:1px solid var(--line);font-size:.85rem;font-weight:800;color:var(--dim)}
 .ov-day:first-child,.ov-stale + .ov-day{margin-top:.3rem}
 .ov-day-c{font-weight:600;color:var(--dim2);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ov-day-d{flex:none;white-space:nowrap}
 .ov-day.today .ov-day-d{color:var(--now-gold)}
 .ov-row{display:flex;align-items:baseline;gap:.45rem;width:100%;background:none;border:0;border-radius:8px;
   padding:.3rem .2rem;color:var(--fg);font:inherit;font-size:.95rem;line-height:1.35;text-align:left}
@@ -409,6 +410,21 @@ textarea{min-height:5rem;resize:vertical}
   font-size:.8rem;font-weight:800;font-variant-numeric:tabular-nums;white-space:nowrap}
 .ov-now::after{content:"";flex:1;height:2px;border-radius:2px;background:var(--now-gold);
   box-shadow:0 0 6px rgba(242,184,75,.45)}
+
+/* ------------------------------------------------------------------ 票券標示
+   藍色 = 票（accent），和金色「現在」、琥珀色「注意」分開。「今天要用」實心，其他有票的只描邊。 */
+.tk-chip{font-size:.72rem;font-weight:700;color:var(--accent);background:rgba(77,163,255,.12);
+  border:1px solid rgba(77,163,255,.45);border-radius:6px;padding:.05rem .4rem}
+.tk-chip.today{background:var(--accent);border-color:var(--accent);color:#04121f}
+.row.tickets-today{margin-left:calc(-1 * var(--box-pad));margin-right:calc(-1 * var(--box-pad));
+  padding:var(--box-pad);border-radius:12px;background:rgba(77,163,255,.10);
+  box-shadow:inset 0 0 0 1px rgba(77,163,255,.55)}
+.row.tickets-today .row-label{color:var(--accent)}
+.ov-tk{flex:0 0 auto;font-size:.85em}
+/* 總覽：今天要用票的那一列整列打上藍底 */
+.ov-row.tk-today{background:rgba(77,163,255,.16);box-shadow:inset 0 0 0 1px rgba(77,163,255,.45)}
+.ov-row.tk-today.running{box-shadow:inset 3px 0 0 var(--now-gold),inset 0 0 0 1px rgba(77,163,255,.45)}
+.ov-row.tk-today:not(.running){padding-left:.4rem}
 
 /* ------------------------------------------------------------------ passcode（iOS 解鎖畫面式） */
 .passcode{

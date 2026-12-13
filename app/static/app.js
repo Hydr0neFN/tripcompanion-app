@@ -111,6 +111,13 @@
     return (e.end_ts != null ? e.end_ts : e.start_ts + DEFAULT_DUR) <= now;
   }
 
+  /* 票券：有附件就是「有票」；還沒結束、而且就是今天（行程自己時區的今天）→「今天要用」，畫面上要特別標出來 */
+  function ticketState(e, now) {
+    if (!e.attachments || !e.attachments.length) return "";
+    if (hasEnded(e, now)) return "used";
+    return dateIn(now, e.tz) === e.day_key ? "today" : "ready";
+  }
+
   function focusInfo(events, now) {
     var idx = -1;
     for (var i = 0; i < events.length; i++) {
@@ -388,6 +395,23 @@
     return new Date((ts + off) * 1000).toISOString().slice(0, 10);
   }
 
+  function ticketsRow(e, today) {
+    var rf = el("div", "row" + (today ? " tickets-today" : ""));
+    rf.appendChild(el("div", "row-label", today ? "🎫 今天要用的票券" : "票券"));
+    var fl = el("div", "files");
+    e.attachments.forEach(function (f) {
+      var b = el("a", "file-btn");
+      b.href = f.url;
+      b.target = "_blank";
+      b.rel = "noopener";
+      b.appendChild(el("span", null, f.is_image ? "🖼" : "📄"));
+      b.appendChild(el("span", null, f.name));
+      fl.appendChild(b);
+    });
+    rf.appendChild(fl);
+    return rf;
+  }
+
   function buildCard(e, cls, focusKind, neighbours, dayLabel) {
     var cat = CAT[e.category] || CAT.sight;
     var card = el("article", "card " + cls);
@@ -424,6 +448,8 @@
     t.appendChild(el("span", null, e.time_label));
     if (e.tz_label) t.appendChild(el("span", "tz-tag", e.tz_label));
     if (e.warning) t.appendChild(el("span", "tz-tag warn-chip", "⚠ 注意"));
+    var tk = ticketState(e, nowTs());
+    if (tk === "today" || tk === "ready") t.appendChild(el("span", "tk-chip" + (tk === "today" ? " today" : ""), "🎫 票券"));
     ht.appendChild(t);
     head.appendChild(ht);
     head.appendChild(el("div", "chev", "▾"));
@@ -452,6 +478,9 @@
     var body = el("div", "card-body");
     // 「前一晚要準備」整段都是晚上的語氣（「今晚就放進包包」），只在晚間模式的那張卡出現，白天不顯示
     if (e.eve && neighbours.evening) body.appendChild(eveRow(e.eve));
+    // 今天要用的票放在內容最上面、加框：到了門口打開卡片第一眼就是票，不用往下找
+    var ticketRow = e.attachments.length ? ticketsRow(e, tk === "today") : null;
+    if (ticketRow && tk === "today") body.appendChild(ticketRow);
     if (e.location) {
       var r = el("div", "row");
       var a = el("a", "maplink");
@@ -470,22 +499,7 @@
       rc.appendChild(el("div", "code-box", e.code));
       body.appendChild(rc);
     }
-    if (e.attachments.length) {
-      var rf = el("div", "row");
-      rf.appendChild(el("div", "row-label", "票券"));
-      var fl = el("div", "files");
-      e.attachments.forEach(function (f) {
-        var b = el("a", "file-btn");
-        b.href = f.url;
-        b.target = "_blank";
-        b.rel = "noopener";
-        b.appendChild(el("span", null, f.is_image ? "🖼" : "📄"));
-        b.appendChild(el("span", null, f.name));
-        fl.appendChild(b);
-      });
-      rf.appendChild(fl);
-      body.appendChild(rf);
-    }
+    if (ticketRow && tk !== "today") body.appendChild(ticketRow);
     var hr = hintRow(e);
     if (hr) body.appendChild(hr);
     if (e.notes) {
@@ -558,7 +572,8 @@
     var now = nowTs();
     var f = focusInfo(events, now);
     var evening = eveningInfo(events, f, now);
-    var key = [state.rev, f.idx, f.kind, state.editing, evening ? evening.word : ""].join("|");
+    var key = [state.rev, f.idx, f.kind, state.editing, evening ? evening.word : "",
+               dateIn(now, state.tripTz)].join("|");   // 日期一換，「今天要用的票」就換一張
     if (key === lastRenderKey && !pendingScrollToNow) return;
     lastRenderKey = key;
 
@@ -1242,7 +1257,7 @@
   var overviewOpen = false, overviewKey = "";
 
   /* ts 在某個時區是哪一天（YYYY-MM-DD）。用來判斷「現在」線落在兩天之間時，該放在前一天的尾巴還是後一天的開頭。 */
-  function dayKeyIn(ts, tz) {
+  function dateIn(ts, tz) {
     try {
       var p = {};
       new Intl.DateTimeFormat("en-CA", { timeZone: tz || state.tripTz || "UTC",
@@ -1284,7 +1299,7 @@
       if (cut === events.length && events[i].start_ts > now) cut = i;
     }
     var key = [state.rev, events.length, cut, running.join(","), state.stale ? state.liveAt : 0,
-               cut < events.length ? dayKeyIn(now, events[cut].tz) : ""].join("|");
+               cut < events.length ? dateIn(now, events[cut].tz) : ""].join("|");
     if (key === overviewKey) {
       var ln = body.querySelector(".ov-now");
       if (ln) ln.firstChild.textContent = nowLineText();
@@ -1309,8 +1324,8 @@
     /* 線剛好落在兩段之間：今天已經是下一段那天 → 畫在下一段的日期標題下面；還不是 → 畫在前一段的尾巴 */
     var atBoundary = cut < events.length &&
                      (cut === 0 || sec[events[cut - 1].day_key] !== sec[events[cut].day_key]);
-    var lineAboveHeader = atBoundary && dayKeyIn(now, events[cut].tz) !== events[cut].day_key;
-    var todayKey = dayKeyIn(now, (events[Math.min(cut, events.length - 1)] || {}).tz);
+    var lineAboveHeader = atBoundary && dateIn(now, events[cut].tz) !== events[cut].day_key;
+    var todayKey = dateIn(now, (events[Math.min(cut, events.length - 1)] || {}).tz);
 
     var lastSec = null;
     events.forEach(function (e, i) {
@@ -1318,24 +1333,32 @@
       if (g !== lastSec) {
         if (i === cut && lineAboveHeader) body.appendChild(nowLine());
         lastSec = g;
+        // 城市欄常寫成「馬德里 → 托雷多」：拆開、去掉連續重複，整天串成一條「馬德里→托雷多→馬德里」
         var cities = [];
         events.forEach(function (x) {
-          if (sec[x.day_key] === g && x.city && cities.indexOf(x.city) < 0) cities.push(x.city);
+          if (sec[x.day_key] !== g || !x.city) return;
+          x.city.split("→").forEach(function (c) {
+            c = c.trim();
+            if (c && cities[cities.length - 1] !== c) cities.push(c);
+          });
         });
         var h = el("div", "ov-day" + (g.days.indexOf(todayKey) >= 0 ? " today" : ""));
         h.appendChild(el("span", "ov-day-d", g.key === "prep" ? g.full : e.day_label));
-        if (g.key !== "prep" && cities.length) h.appendChild(el("span", "ov-day-c", cities.join("・")));
+        if (g.key !== "prep" && cities.length) h.appendChild(el("span", "ov-day-c", cities.join("→")));
         body.appendChild(h);
       }
       if (i === cut && !lineAboveHeader) body.appendChild(nowLine());
       var isRun = running.indexOf(e.id) >= 0;
-      var row = el("button", "ov-row" + (isRun ? " running" : (hasEnded(e, now) ? " past" : "")));
+      var tk = ticketState(e, now);
+      var row = el("button", "ov-row" + (isRun ? " running" : (hasEnded(e, now) ? " past" : "")) +
+                             (tk === "today" ? " tk-today" : ""));
       row.type = "button";
       // 行前準備那段跨好幾週：寫日期，不寫時刻
       row.appendChild(el("span", "ov-t", g.key === "prep" ? e.day_key.slice(5).replace("-", "/")
                                                            : e.time_label.slice(0, 5)));
       row.appendChild(el("span", "ov-i", (CAT[e.category] || {}).icon || "•"));
       row.appendChild(el("span", "ov-title", e.title));
+      if (tk) row.appendChild(el("span", "ov-tk", "🎫"));
       row.addEventListener("click", function () {
         closeModal();
         // 等面板收掉、頁面解鎖後再跳，否則落點是用鎖住時的版面算的
