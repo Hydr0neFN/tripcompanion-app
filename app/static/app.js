@@ -75,6 +75,13 @@
     return fetch(url, opts).then(function (r) {
       return r.json().catch(function () { return {}; }).then(function (d) {
         if (!r.ok) {
+          // 401 from the passkey gate (no gate session): only its login page helps, not the PIN.
+          // Clear the saved trip data, leave for the login page and stop this call chain here.
+          if (r.status === 401 && d && d.error === "login_required") {
+            clearSaved();
+            location.replace("/_hgn/login?next=" + encodeURIComponent(location.pathname + location.search));
+            return new Promise(function () {});
+          }
           var er = new Error(d.error || ("HTTP " + r.status));
           er.status = r.status;
           er.data = d;
