@@ -40,7 +40,6 @@
   var $dayNow = document.getElementById("dayNow");
   var $fab = document.getElementById("nowFab");
   var $rail = document.getElementById("rail");
-  var $editToggle = document.getElementById("editToggle");
   var $gateBar = document.getElementById("gateBar");
   var $gateUser = document.getElementById("gateUser");
   var $gateLogout = document.getElementById("gateLogout");
@@ -1042,6 +1041,21 @@
 
   function tickClock() {
     if (!state.fetchedAt) return;
+    var c = clockNow();
+    if (overviewOpen) updateOverview();
+    /* 畫面上的資料不是這一次連線拿到的（離線開啟，或線上但這次抓失敗）→ 頂端那一行改成提示，
+       家人才知道這不是即時的。同一行、同樣高度，不動頂欄的幾何。連上、更新成功後立刻換回時鐘。
+       用「沒網路」陳述狀況；不用「離線」（長輩會以為是自己按到飛航模式）。 */
+    $clock.classList.toggle("stale", !!state.stale);
+    if (state.stale) {
+      $clock.textContent = "沒網路・" + relTime(state.liveAt) + " 的資料";
+      return;
+    }
+    $clock.textContent = (c.clockLabel ? c.clockLabel + " " : "") + c.label +
+                         (DEBUG_NOW ? "（測試模式）" : "");
+  }
+  /* 現在的牆上時間 "MM/DD HH:MM" 和它的時區名稱。頂欄時鐘與總覽的「現在」線共用。 */
+  function clockNow() {
     var n = nowTs();
     var f = state.events.length ? focusInfo(state.events, n) : null;
     var label = state.nowLabelBase || "";
@@ -1069,16 +1083,7 @@
         } catch (err) { /* 不支援就維持旅程時區 */ }
       }
     }
-    /* 畫面上的資料不是這一次連線拿到的（離線開啟，或線上但這次抓失敗）→ 頂端那一行改成提示，
-       家人才知道這不是即時的。同一行、同樣高度，不動頂欄的幾何。連上、更新成功後立刻換回時鐘。
-       用「沒網路」陳述狀況；不用「離線」（長輩會以為是自己按到飛航模式）。 */
-    $clock.classList.toggle("stale", !!state.stale);
-    if (state.stale) {
-      $clock.textContent = "沒網路・" + relTime(state.liveAt) + " 的資料";
-      return;
-    }
-    $clock.textContent = (clockLabel ? clockLabel + " " : "") + label +
-                         (DEBUG_NOW ? "（測試模式）" : "");
+    return { label: label, clockLabel: clockLabel };
   }
   function pad(n) { return (n < 10 ? "0" : "") + n; }
 
@@ -1140,8 +1145,6 @@
     state.tripTz = d.trip_tz || "";
     // 伺服器給的旅程時區牆上時間與 UTC 的差，用來在本機推進時鐘
     state.tzOffsetSec = tripTzOffset(d.now_ts, d.now_label);
-    $editToggle.textContent = state.editing ? "結束編輯" : "編輯";
-    $editToggle.classList.toggle("on", state.editing);
     if (force) lastRenderKey = "";
     render();
     tickClock();
@@ -1210,6 +1213,8 @@
 
   // ------------------------------------------------------------------ 編輯
   function openModal(title) {
+    overviewOpen = false;
+    $modal.classList.remove("overview");
     $modalTitle.textContent = title;
     $modalBody.textContent = "";
     $modal.hidden = false;
@@ -1219,12 +1224,131 @@
     return $modalBody;
   }
   function closeModal() {
+    overviewOpen = false;
+    $modal.classList.remove("overview");
     $modal.hidden = true;
     document.documentElement.style.overflow = "";
     document.body.style.overflow = "";
   }
   document.getElementById("modalClose").addEventListener("click", closeModal);
   $modal.addEventListener("click", function (e) { if (e.target === $modal) closeModal(); });
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape" && !$modal.hidden) closeModal();
+  });
+
+  // ------------------------------------------------------------------ 總覽
+  /* 整趟行程一列一個標題，中間一條金色「現在」線。開在底部面板裡，主時間軸的位置完全不動；
+     點一列 → 關掉面板，走跟日期軌同一條 jumpToCard() 跳到那張卡。 */
+  var overviewOpen = false, overviewKey = "";
+
+  /* ts 在某個時區是哪一天（YYYY-MM-DD）。用來判斷「現在」線落在兩天之間時，該放在前一天的尾巴還是後一天的開頭。 */
+  function dayKeyIn(ts, tz) {
+    try {
+      var p = {};
+      new Intl.DateTimeFormat("en-CA", { timeZone: tz || state.tripTz || "UTC",
+        year: "numeric", month: "2-digit", day: "2-digit" })
+        .formatToParts(new Date(ts * 1000)).forEach(function (x) { p[x.type] = x.value; });
+      return p.year + "-" + p.month + "-" + p.day;
+    } catch (err) { return ""; }
+  }
+
+  function nowLineText() {
+    return "現在 " + clockNow().label.slice(-5);
+  }
+
+  function openOverview() {
+    var body = openModal("行程總覽");
+    $modal.classList.add("overview");
+    overviewOpen = true;
+    overviewKey = "";
+    updateOverview();
+    // 打開時把「現在」線放在面板上方約三分之一處
+    var box = $modal.querySelector(".modal-box");
+    var line = body.querySelector(".ov-now");
+    if (box && line) {
+      var r = line.getBoundingClientRect(), b = box.getBoundingClientRect();
+      box.scrollTop += r.top - b.top - b.height * 0.33;
+    }
+  }
+
+  /* 時鐘每次跳動都會叫這裡。版面只有在資料或「現在」的位置變了才重建（重建時保留捲動位置），
+     平常只換線上的時間文字 —— 不在家人捲動清單時整個重畫。 */
+  function updateOverview() {
+    var body = $modalBody;
+    var events = state.events;
+    var now = nowTs();
+    var cut = events.length;          // 第一個還沒開始的行程；「現在」線就畫在它前面
+    var running = [];
+    for (var i = 0; i < events.length; i++) {
+      if (events[i].start_ts <= now && !hasEnded(events[i], now)) running.push(events[i].id);
+      if (cut === events.length && events[i].start_ts > now) cut = i;
+    }
+    var key = [state.rev, events.length, cut, running.join(","), state.stale ? state.liveAt : 0,
+               cut < events.length ? dayKeyIn(now, events[cut].tz) : ""].join("|");
+    if (key === overviewKey) {
+      var ln = body.querySelector(".ov-now");
+      if (ln) ln.firstChild.textContent = nowLineText();
+      return;
+    }
+    overviewKey = key;
+    var box = $modal.querySelector(".modal-box");
+    var keep = box ? box.scrollTop : 0;
+    body.textContent = "";
+
+    if (state.stale) body.appendChild(el("div", "ov-stale", "沒網路・" + relTime(state.liveAt) + " 的資料"));
+    if (!events.length) { body.appendChild(el("div", "trip-end", "還沒有任何行程。")); return; }
+
+    function nowLine() {
+      var d = el("div", "ov-now");
+      d.appendChild(el("span", null, nowLineText()));
+      return d;
+    }
+    /* 行前準備那幾天和日期軌一樣併成一段（dayGroups），其餘一天一段 */
+    var groups = dayGroups(events), sec = {};
+    groups.forEach(function (g) { g.days.forEach(function (d) { sec[d] = g; }); });
+    /* 線剛好落在兩段之間：今天已經是下一段那天 → 畫在下一段的日期標題下面；還不是 → 畫在前一段的尾巴 */
+    var atBoundary = cut < events.length &&
+                     (cut === 0 || sec[events[cut - 1].day_key] !== sec[events[cut].day_key]);
+    var lineAboveHeader = atBoundary && dayKeyIn(now, events[cut].tz) !== events[cut].day_key;
+    var todayKey = dayKeyIn(now, (events[Math.min(cut, events.length - 1)] || {}).tz);
+
+    var lastSec = null;
+    events.forEach(function (e, i) {
+      var g = sec[e.day_key];
+      if (g !== lastSec) {
+        if (i === cut && lineAboveHeader) body.appendChild(nowLine());
+        lastSec = g;
+        var cities = [];
+        events.forEach(function (x) {
+          if (sec[x.day_key] === g && x.city && cities.indexOf(x.city) < 0) cities.push(x.city);
+        });
+        var h = el("div", "ov-day" + (g.days.indexOf(todayKey) >= 0 ? " today" : ""));
+        h.appendChild(el("span", "ov-day-d", g.key === "prep" ? g.full : e.day_label));
+        if (g.key !== "prep" && cities.length) h.appendChild(el("span", "ov-day-c", cities.join("・")));
+        body.appendChild(h);
+      }
+      if (i === cut && !lineAboveHeader) body.appendChild(nowLine());
+      var isRun = running.indexOf(e.id) >= 0;
+      var row = el("button", "ov-row" + (isRun ? " running" : (hasEnded(e, now) ? " past" : "")));
+      row.type = "button";
+      // 行前準備那段跨好幾週：寫日期，不寫時刻
+      row.appendChild(el("span", "ov-t", g.key === "prep" ? e.day_key.slice(5).replace("-", "/")
+                                                           : e.time_label.slice(0, 5)));
+      row.appendChild(el("span", "ov-i", (CAT[e.category] || {}).icon || "•"));
+      row.appendChild(el("span", "ov-title", e.title));
+      row.addEventListener("click", function () {
+        closeModal();
+        // 等面板收掉、頁面解鎖後再跳，否則落點是用鎖住時的版面算的
+        requestAnimationFrame(function () {
+          requestAnimationFrame(function () { jumpToCard(cardById(e.id)); });
+        });
+      });
+      body.appendChild(row);
+    });
+    if (cut === events.length) body.appendChild(nowLine());
+    if (box) box.scrollTop = keep;
+  }
+  document.getElementById("overviewBtn").addEventListener("click", openOverview);
 
   function field(label, name, value, type, opts) {
     var l = el("label", "f");
@@ -1492,14 +1616,8 @@
     });
   }
 
-  // 解鎖了就能編輯；這顆只切換本機的編輯介面，免得看行程時誤觸刪除
-  $editToggle.addEventListener("click", function () {
-    state.editing = !state.editing;
-    $editToggle.textContent = state.editing ? "結束編輯" : "編輯";
-    $editToggle.classList.toggle("on", state.editing);
-    lastRenderKey = "";
-    render();
-  });
+  /* 頂欄的「編輯」按鈕 2026-12-13 拿掉了（行程一律由 agent 透過 API 改）。state.editing 永遠是 false，
+     編輯表單的程式碼留著不用；要恢復就把按鈕和它的 click 加回來。 */
 
   $fab.addEventListener("click", goToNow);
 
