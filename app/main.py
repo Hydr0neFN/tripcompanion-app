@@ -149,8 +149,8 @@ def parse_local(s: str, tz: str) -> datetime.datetime | None:
 
 
 def now_madrid(request: Request) -> datetime.datetime:
-    """Trip clock.  ?debug_now=<ISO> lets us time-travel for testing."""
-    raw = request.query_params.get("debug_now")
+    """Trip clock.  ?debug_now=<ISO> time-travels, only when TC_DEBUG_NOW=1."""
+    raw = request.query_params.get("debug_now") if os.environ.get("TC_DEBUG_NOW") == "1" else None
     if raw:
         try:
             dt = datetime.datetime.fromisoformat(raw.strip())

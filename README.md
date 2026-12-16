@@ -160,7 +160,7 @@ sends the page to `/_hgn/login`.
 ### Time travel
 
 Add `?debug_now=<ISO>` to any URL and both server and client treat that as the current moment (no offset
-means the trip timezone). This is how the timeline logic gets exercised without waiting for the trip:
+means the trip timezone). The server honors it only when `TC_DEBUG_NOW=1` is set in its environment (default off). This is how the timeline logic gets exercised without waiting for the trip:
 
 ```
 /?debug_now=2027-06-11T11:40      # mid train journey
