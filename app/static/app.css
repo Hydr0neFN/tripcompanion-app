@@ -381,6 +381,21 @@ textarea{min-height:5rem;resize:vertical}
 .err{color:#ff8a8a;font-size:.95rem;min-height:1.4em;margin:.3rem 0}
 .modal-hint{color:var(--dim2);font-size:.85rem;margin:.2rem 0 .8rem}
 
+/* ------------------------------------------------------------------ 給司機看（全螢幕大字，純黑底白字）
+   全用 rem：跟著系統字級長，字不截斷，放不下就換行、面板自己捲。 */
+.drv-open{display:block;width:100%;min-height:48px;margin-top:.7rem;padding:.4rem .8rem;border-radius:10px;
+  border:1px solid var(--accent);background:none;color:var(--accent);font-size:.95rem;font-weight:700;text-align:left}
+.modal.driver{background:#000}
+.modal.driver .modal-box{max-width:none;height:100vh;height:100dvh;max-height:none;border:0;border-radius:0;background:#000}
+.modal.driver .modal-head{background:#000;color:#fff;padding-top:calc(1rem + env(safe-area-inset-top))}
+.modal.driver .icon-btn{min-width:48px;min-height:48px;color:#fff;font-size:1.6rem}
+.modal.driver .modal-body{padding:1rem var(--pad) calc(2rem + env(safe-area-inset-bottom));color:#fff}
+.drv-name{font-size:2.1rem;font-weight:800;line-height:1.2;overflow-wrap:anywhere}
+.drv-addr{margin-top:1rem;font-size:1.9rem;font-weight:700;line-height:1.3;overflow-wrap:anywhere}
+.drv-say{margin-top:1.4rem;padding-top:1rem;border-top:3px solid #fff;font-size:1.7rem;font-weight:800;line-height:1.3}
+.modal-body > .drv-open:first-child{position:sticky;z-index:1;margin:0 0 .3rem;font-size:1rem;
+  background:var(--bg2);box-shadow:0 .3rem 0 var(--bg2)}
+
 /* ------------------------------------------------------------------ 總覽（頂欄按鈕 + 底部面板） */
 #overviewBtn{color:var(--fg)}
 /* 固定高度：內容在時鐘跳動時重建，面板也不會忽高忽低 */

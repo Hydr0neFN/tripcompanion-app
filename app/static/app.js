@@ -492,6 +492,7 @@
       a.appendChild(el("span", "arrow", "看地圖 ›"));
       r.appendChild(a);
       body.appendChild(r);
+      if (e.category === "hotel") body.appendChild(driverBtn(e));
     }
     if (e.code) {
       var rc = el("div", "row");
@@ -1229,7 +1230,7 @@
   // ------------------------------------------------------------------ 編輯
   function openModal(title) {
     overviewOpen = false;
-    $modal.classList.remove("overview");
+    $modal.classList.remove("overview", "driver");
     $modalTitle.textContent = title;
     $modalBody.textContent = "";
     $modal.hidden = false;
@@ -1240,7 +1241,7 @@
   }
   function closeModal() {
     overviewOpen = false;
-    $modal.classList.remove("overview");
+    $modal.classList.remove("overview", "driver");
     $modal.hidden = true;
     document.documentElement.style.overflow = "";
     document.body.style.overflow = "";
@@ -1250,6 +1251,34 @@
   document.addEventListener("keydown", function (e) {
     if (e.key === "Escape" && !$modal.hidden) closeModal();
   });
+
+  // ------------------------------------------------------------------ 給司機看
+  /* 住宿卡上的按鈕／總覽的「回住處」開一張全螢幕大字：店名、地址、一句西班牙文。
+     全部從畫面上的 state（離線時是存在手機裡的那份）組出來，不需要網路。地點欄寫成「店名, 街道, 郵遞區號 城市」。 */
+  function openDriver(e) {
+    var body = openModal("給司機看");
+    $modal.classList.add("driver");
+    var i = e.location.indexOf(",");
+    body.appendChild(el("div", "drv-name", i > 0 ? e.location.slice(0, i) : e.location));
+    if (i > 0) body.appendChild(el("div", "drv-addr", e.location.slice(i + 1).trim()));
+    var say = el("div", "drv-say", "Por favor, lléveme a esta dirección.");
+    say.lang = "es";
+    body.appendChild(say);
+  }
+  function driverBtn(e, label) {
+    var b = el("button", "drv-open", label || "🚕 給司機看");
+    b.type = "button";
+    b.addEventListener("click", function () { openDriver(e); });
+    return b;
+  }
+  /* 今晚睡哪：旅程日期（伺服器時鐘）當天或之前最後開始的住宿；還沒到第一間就先給第一間 */
+  function tonightLodging() {
+    var today = dateIn(nowTs(), state.tripTz), best = null;
+    state.events.forEach(function (e) {
+      if (e.category === "hotel" && e.location && (!best || e.day_key <= today)) best = e;
+    });
+    return best;
+  }
 
   // ------------------------------------------------------------------ 總覽
   /* 整趟行程一列一個標題，中間一條金色「現在」線。開在底部面板裡，主時間軸的位置完全不動；
@@ -1310,6 +1339,12 @@
     var keep = box ? box.scrollTop : 0;
     body.textContent = "";
 
+    var home = tonightLodging();
+    if (home) {      // 黏在標題列下面：打開時清單會捲到「現在」，按鈕不能跟著捲走
+      var hb = driverBtn(home, "🚕 回住處・" + home.location.split(",")[0]);
+      hb.style.top = $modal.querySelector(".modal-head").offsetHeight + "px";
+      body.appendChild(hb);
+    }
     if (state.stale) body.appendChild(el("div", "ov-stale", "沒網路・" + relTime(state.liveAt) + " 的資料"));
     if (!events.length) { body.appendChild(el("div", "trip-end", "還沒有任何行程。")); return; }
 
