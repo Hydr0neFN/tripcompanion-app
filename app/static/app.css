@@ -47,38 +47,23 @@ button{font:inherit;color:inherit;cursor:pointer}
   background:var(--bg);   /* 不透明：下面捲過去的卡不要在頂欄後面透出一層灰 */
   border-bottom:1px solid var(--line);
 }
-.topbar-main{flex:1;min-width:0}
-/* 兩行都強制單行：頁首一換行就變高，snapTop() 跟著漂，
-   IO 的錨線帶和對齊用的線就不再是同一條 → 焦點會判到隔壁那張。 */
-.trip-title,.trip-clock{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.3}
-/* 日期在右邊的日期軌上，城市在每張卡的小字裡：頂欄不再重複寫一次 */
-.trip-title{display:none}
-/* 資料不是即時的：同一行換成琥珀色提示，高度不變（只有水平 padding），不動頂欄的幾何 */
-.trip-clock.stale{display:inline-block;max-width:100%;padding:0 .55rem;border-radius:7px;
-  background:var(--warn-bg);color:var(--warn-fg);border:0;box-shadow:inset 0 0 0 1px var(--warn-line);
-  font-size:min(.8rem,17px);font-weight:700}
+/* 標題（日期／城市）早就不顯示；留著節點只是讓 JS 照寫不出錯 */
+.topbar-main{display:none}
+.trip-title{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.3}
 .loadfail{display:flex;flex-direction:column;align-items:center;gap:1rem;padding:5rem 1rem}
 .loadfail-msg{font-size:1.15rem;font-weight:700;color:var(--fg)}
 .loadfail-btn{min-height:48px;padding:0 1.8rem;border-radius:999px;border:0;background:var(--accent);
   color:#04121f;font-weight:800;font-size:1.05rem}
 .loadfail-btn:disabled{opacity:.5}
-.trip-clock{font-size:min(.85rem,18px);color:var(--dim);font-variant-numeric:tabular-nums}
+/* 快捷鍵：一排放得下就一排；字特大時換到第二排，不會超出螢幕 */
+.topbar-actions{flex:1;min-width:0;display:flex;flex-wrap:wrap;justify-content:flex-end;gap:min(.45rem,8px)}
 .edit-toggle{
   background:var(--card2);border:1px solid var(--line);border-radius:999px;
   padding:min(.5rem,8px) min(1.1rem,18px);font-size:min(.95rem,20px);font-weight:600;color:var(--dim);
   white-space:nowrap;flex-shrink:0;
 }
 .edit-toggle.on{background:var(--accent);border-color:var(--accent);color:#04121f}
-.gate-bar{display:flex;align-items:center;gap:min(.45rem,8px);min-width:0;flex-shrink:1}
-.gate-user{
-  font-size:min(.8rem,17px);color:var(--dim);white-space:nowrap;overflow:hidden;
-  text-overflow:ellipsis;max-width:7.5rem;
-}
-.gate-logout{
-  background:var(--card2);border:1px solid var(--line);border-radius:999px;
-  padding:min(.5rem,8px) min(.85rem,14px);font-size:min(.85rem,18px);font-weight:600;
-  color:var(--dim);white-space:nowrap;flex-shrink:0;
-}
+.topbar-actions .edit-toggle{padding:min(.5rem,8px) min(.8rem,13px);color:var(--fg)}
 
 /* ---------------------------------------------------------------- timeline */
 /* 上下留白：第一張要能停到錨線，最後一張也要 */
@@ -393,6 +378,12 @@ textarea{min-height:5rem;resize:vertical}
 .drv-name{font-size:2.1rem;font-weight:800;line-height:1.2;overflow-wrap:anywhere}
 .drv-addr{margin-top:1rem;font-size:1.9rem;font-weight:700;line-height:1.3;overflow-wrap:anywhere}
 .drv-say{margin-top:1.4rem;padding-top:1rem;border-top:3px solid #fff;font-size:1.7rem;font-weight:800;line-height:1.3}
+/* 西文：上面一行小字講是哪一項，中間店名地址，下面每句西班牙文大字、中文意思小字 */
+.es-meta{margin-bottom:.9rem;font-size:.9rem;font-weight:600;line-height:1.35;color:#c9d4e6;overflow-wrap:anywhere}
+.es-item{margin-top:1.3rem;padding-top:1rem;border-top:2px solid #fff}
+.es-line{font-size:1.7rem;font-weight:800;line-height:1.3;overflow-wrap:anywhere}
+.es-zh{margin-top:.35rem;font-size:1.05rem;font-weight:600;line-height:1.35;color:#c9d4e6}
+.drv-name + .es-item,.drv-addr + .es-item{margin-top:1.4rem}
 .modal-body > .drv-open:first-child{position:sticky;z-index:1;margin:0 0 .3rem;font-size:1rem;
   background:var(--bg2);box-shadow:0 .3rem 0 var(--bg2)}
 
@@ -425,6 +416,37 @@ textarea{min-height:5rem;resize:vertical}
   font-size:.8rem;font-weight:800;font-variant-numeric:tabular-nums;white-space:nowrap}
 .ov-now::after{content:"";flex:1;height:2px;border-radius:2px;background:var(--now-gold);
   box-shadow:0 0 6px rgba(242,184,75,.45)}
+
+/* 總覽的交通段：導航 App 式。左欄時間（寬度跟一般列一樣）、中間一欄圓點＋直線（用分類顏色）、右邊文字。
+   線和點全用 CSS 畫；字級一律 rem／em，跟著系統字級走。 */
+.ov-row.ov-leg{display:grid;grid-template-columns:auto .9rem minmax(0,1fr);column-gap:.45rem;row-gap:0;
+  align-items:center;--lc:var(--transport)}
+.ov-leg .ov-t{align-self:center}
+.ov-lt.dep{font-weight:800;color:var(--fg)}
+.ov-dotc{position:relative;align-self:stretch;display:flex;align-items:center;justify-content:center}
+.ov-dot{width:.7rem;height:.7rem;border-radius:50%;background:var(--lc);flex:none}
+.ov-dotc.arr .ov-dot{background:var(--bg2);box-shadow:inset 0 0 0 3px var(--lc)}
+.ov-vl{justify-self:center;align-self:stretch;width:3px;min-height:1.2rem;border-radius:2px;background:var(--lc)}
+.ov-lx{min-width:0;overflow-wrap:anywhere}
+.ov-lbl{margin-right:.4rem;font-size:.8rem;font-weight:700;color:var(--dim)}
+.ov-pl{font-weight:600}
+.ov-chips{display:flex;flex-wrap:wrap;align-items:center;gap:.2rem .5rem;min-width:0;padding:.3rem 0;overflow-wrap:anywhere}
+.ov-ct{font-weight:700}
+.ov-cs{font-size:.85rem;color:var(--dim)}
+.ov-pill{padding:.05rem .5rem;border-radius:999px;border:1px solid var(--lc);color:var(--fg);
+  font-size:.82rem;font-weight:700;white-space:nowrap}
+/* 只有出發、沒有抵達的那一列，下面接一筆「抵達」：線一路連過去 */
+.ov-row.ov-cont{padding-bottom:0}
+.ov-row.ov-join{padding-top:0}
+.ov-dotc.join::before{content:"";position:absolute;left:50%;top:0;height:50%;width:3px;margin-left:-1.5px;
+  background:var(--lc)}
+.ov-row.running .ov-lt,.ov-row.running .ov-lbl{color:var(--now-gold)}
+/* 出門（較淡、較小）與轉乘空檔（一條細字） */
+.ov-row.ov-acc{align-items:flex-start;padding-top:.15rem;padding-bottom:.15rem;font-size:.82rem;color:var(--dim)}
+.ov-acc-b{display:flex;flex-direction:column;min-width:0;overflow-wrap:anywhere}
+.ov-acc-n{color:var(--fg)}
+.ov-wait{margin:.05rem 0 .05rem 3.3em;padding:.05rem 0 .05rem .6rem;border-left:2px dashed var(--dim);
+  font-size:.82rem;font-weight:600;color:var(--dim)}
 
 /* ------------------------------------------------------------------ 票券標示
    藍色 = 票（accent），和金色「現在」、琥珀色「注意」分開。「今天要用」實心，其他有票的只描邊。 */

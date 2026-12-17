@@ -78,6 +78,12 @@ ADDED_COLUMNS = {
     # Short free text: HOW the trip to the first stop goes and about how long (e.g. 'metro L1 about 24
     # min'). A string, not minutes: the mode matters as much as the number. '' = not checked, nothing shown.
     "travel_note": "TEXT NOT NULL DEFAULT ''",
+    # 交通段（總覽的導航式顯示）用：到站、月台／航廈／登機門、班次，以及這一筆是只有出發或只有抵達。
+    # 全部手填；'' = 不知道，畫面上就不顯示，不猜。leg：'' = 自動、'depart' = 只有出發、'arrive' = 只有抵達。
+    "arrival_place": "TEXT NOT NULL DEFAULT ''",
+    "platform": "TEXT NOT NULL DEFAULT ''",
+    "service_no": "TEXT NOT NULL DEFAULT ''",
+    "leg": "TEXT NOT NULL DEFAULT ''",
 }
 
 

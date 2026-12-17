@@ -183,6 +183,10 @@ def event_json(row, attachments: list) -> dict:
         "eve": row["eve"],
         "leave_at": row["leave_at"],
         "travel_note": row["travel_note"],
+        "arrival_place": row["arrival_place"],
+        "platform": row["platform"],
+        "service_no": row["service_no"],
+        "leg": row["leg"],
         "tz": tz,
         "tz_label": tz_badge(tz, TRIP_TZ_NAME),
         "start_at": row["start_at"],
@@ -425,6 +429,7 @@ def api_state(request: Request):
 # ---------------------------------------------------------------------- events
 
 OPTIONAL_TEXT = ("hint", "eve")
+LEGS = ("", "depart", "arrive")
 LEAVE_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 
 
@@ -466,6 +471,13 @@ def clean_event(p: dict) -> tuple[dict | None, str]:
         data["leave_at"] = leave
     if "travel_note" in p:
         data["travel_note"] = " ".join((p.get("travel_note") or "").split())[:60]
+    # 交通段欄位：同樣只在客戶端有送才寫
+    for k, n in (("arrival_place", 120), ("platform", 40), ("service_no", 40)):
+        if k in p:
+            data[k] = " ".join((p.get(k) or "").split())[:n]
+    if "leg" in p:
+        leg = (p.get("leg") or "").strip()
+        data["leg"] = leg if leg in LEGS else ""
     return data, ""
 
 
@@ -481,9 +493,12 @@ def create_event(request: Request, payload: dict = Body(...)):
         pos = con.execute("SELECT COALESCE(MAX(position),0)+1 p FROM events").fetchone()["p"]
         cur = con.execute(
             "INSERT INTO events(title,category,start_at,end_at,tz,city,location,code,"
-            "warning,notes,hint,eve,leave_at,travel_note,position) VALUES(:title,:category,:start_at,:end_at,:tz,"
-            ":city,:location,:code,:warning,:notes,:hint,:eve,:leave_at,:travel_note,:position)",
-            {"hint": "", "eve": "", "leave_at": "", "travel_note": "", **data, "position": pos},
+            "warning,notes,hint,eve,leave_at,travel_note,arrival_place,platform,service_no,leg,position) "
+            "VALUES(:title,:category,:start_at,:end_at,:tz,"
+            ":city,:location,:code,:warning,:notes,:hint,:eve,:leave_at,:travel_note,"
+            ":arrival_place,:platform,:service_no,:leg,:position)",
+            {"hint": "", "eve": "", "leave_at": "", "travel_note": "", "arrival_place": "", "platform": "",
+             "service_no": "", "leg": "", **data, "position": pos},
         )
         db.bump_rev(con)
         con.commit()

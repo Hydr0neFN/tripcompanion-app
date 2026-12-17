@@ -19,13 +19,13 @@
 <header class="topbar">
   <div class="topbar-main">
     <div class="trip-title" id="dayNow">{{ trip_title }}</div>
-    <div class="trip-clock" id="clock">—</div>
   </div>
-  <div class="gate-bar" id="gateBar" hidden>
-    <span class="gate-user" id="gateUser"></span>
-    <button class="gate-logout" id="gateLogout" type="button">登出</button>
+  <div class="topbar-actions">
+    <button class="edit-toggle" id="overviewBtn" type="button" aria-haspopup="dialog">總覽</button>
+    <button class="edit-toggle" id="esBtn" type="button" aria-haspopup="dialog">西文</button>
+    <button class="edit-toggle" id="homeBtn" type="button" aria-haspopup="dialog" hidden>回住處</button>
+    <button class="edit-toggle" id="navBtn" type="button" hidden>導航</button>
   </div>
-  <button class="edit-toggle" id="overviewBtn" type="button" aria-haspopup="dialog">總覽</button>
 </header>
 
 <main id="timeline" class="timeline" aria-live="polite">

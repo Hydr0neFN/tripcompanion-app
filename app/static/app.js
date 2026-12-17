@@ -16,7 +16,7 @@
   var DEBUG_NOW = qs.get("debug_now") || "";
 
   var state = { events: [], nightPrep: [], stale: false, liveAt: 0, rev: -1, editing: false, nowTs: 0, fetchedAt: 0,
-                clockLabel: "", tzChoices: [], tripTz: "", gate: false, gateUser: "" };
+                clockLabel: "", tzChoices: [], tripTz: "", gate: false };
   var PEEK = 8;                 // 焦點卡離頂欄的距離（px）。原本是 64，讓前一張露臉；那條被壓暗的殘影擋視線，已拿掉
   var focusEventId = null;      // 停在錨線上的那張 — 只換高亮，不動版面
   var expandedEventId = null;   // 真正展開內容的那張 — 只在捲動停止時才換
@@ -36,13 +36,12 @@
   var pendingScrollToNow = true;
 
   var $timeline = document.getElementById("timeline");
-  var $clock = document.getElementById("clock");
   var $dayNow = document.getElementById("dayNow");
   var $fab = document.getElementById("nowFab");
   var $rail = document.getElementById("rail");
-  var $gateBar = document.getElementById("gateBar");
-  var $gateUser = document.getElementById("gateUser");
-  var $gateLogout = document.getElementById("gateLogout");
+  var $esBtn = document.getElementById("esBtn");
+  var $homeBtn = document.getElementById("homeBtn");
+  var $navBtn = document.getElementById("navBtn");
   var $modal = document.getElementById("modal");
   var $modalTitle = document.getElementById("modalTitle");
   var $modalBody = document.getElementById("modalBody");
@@ -1055,22 +1054,14 @@
     $fab.hidden = !nowCard || nowCard === focusCard;
   }
 
+  /* 時鐘每 15 秒跳一次：更新總覽的「現在」線和頂欄快捷鍵。頂欄不再顯示時鐘；
+     「資料不是即時的」的提示只剩總覽裡那一條（ov-stale）。 */
   function tickClock() {
     if (!state.fetchedAt) return;
-    var c = clockNow();
     if (overviewOpen) updateOverview();
-    /* 畫面上的資料不是這一次連線拿到的（離線開啟，或線上但這次抓失敗）→ 頂端那一行改成提示，
-       家人才知道這不是即時的。同一行、同樣高度，不動頂欄的幾何。連上、更新成功後立刻換回時鐘。
-       用「沒網路」陳述狀況；不用「離線」（長輩會以為是自己按到飛航模式）。 */
-    $clock.classList.toggle("stale", !!state.stale);
-    if (state.stale) {
-      $clock.textContent = "沒網路・" + relTime(state.liveAt) + " 的資料";
-      return;
-    }
-    $clock.textContent = (c.clockLabel ? c.clockLabel + " " : "") + c.label +
-                         (DEBUG_NOW ? "（測試模式）" : "");
+    updateQuick();
   }
-  /* 現在的牆上時間 "MM/DD HH:MM" 和它的時區名稱。頂欄時鐘與總覽的「現在」線共用。 */
+  /* 現在的牆上時間 "MM/DD HH:MM" 和它的時區名稱。總覽的「現在」線用。 */
   function clockNow() {
     var n = nowTs();
     var f = state.events.length ? focusInfo(state.events, n) : null;
@@ -1167,9 +1158,6 @@
   }
 
   function renderGateUi() {
-    if (!$gateBar) return;
-    $gateBar.hidden = !state.gate;
-    $gateUser.textContent = state.gate ? state.gateUser : "";
     if (state.gate) {
       var pc = document.querySelector(".passcode");
       if (pc) {
@@ -1183,7 +1171,6 @@
   function syncAuth() {
     return api("/api/auth").then(function (d) {
       state.gate = !!(d && d.gate);
-      state.gateUser = state.gate ? (d.user || "") : "";
       renderGateUi();
     }).catch(function () { /* 沒網路時保留現狀 */ });
   }
@@ -1280,6 +1267,91 @@
     return best;
   }
 
+  // ------------------------------------------------------------------ 頂欄快捷鍵
+  /* 現在這一項：正在進行的（同時有幾個就取最後開始的）；沒有就是下一個還沒開始的；行程結束了就是最後一個。
+     跟時間軸的焦點同一套算法（focusInfo），每次點按都重算，不存起來。 */
+  function currentEvent() {
+    if (!state.events.length) return null;
+    return state.events[focusInfo(state.events, nowTs()).idx] || null;
+  }
+
+  /* 給當地人看的西班牙文句子，依「現在這一項」的分類挑一組。全部寫死在這裡，沒網路也能用。
+     prep 同時是沒有對應分類時的備用組；help 永遠接在最後。 */
+  var PHRASES = {
+    transport: [
+      ["¿De qué andén sale este tren?", "這班車從哪個月台開？"],
+      ["¿Este autobús va al aeropuerto?", "這班公車有到機場嗎？"],
+      ["¿Dónde está la salida?", "出口在哪裡？"]
+    ],
+    sight: [
+      ["Cuatro entradas, por favor.", "四張票，麻煩了。"],
+      ["¿Dónde está la entrada?", "入口在哪裡？"],
+      ["¿Dónde están los baños?", "廁所在哪裡？"]
+    ],
+    meal: [
+      ["Una mesa para cuatro, por favor.", "四位，麻煩了。"],
+      ["¿Qué nos recomienda?", "有什麼推薦的嗎？"],
+      ["La cuenta, por favor.", "麻煩結帳。"]
+    ],
+    hotel: [
+      ["Hola, tenemos una reserva.", "你好，我們有訂房。"],
+      ["¿Podemos dejar las maletas aquí?", "行李可以先寄放在這裡嗎？"],
+      ["Por favor, lléveme a esta dirección.", "請載我到這個地址。"]
+    ],
+    prep: [
+      ["¿Dónde está la farmacia más cercana?", "最近的藥局在哪裡？"],
+      ["¿Habla inglés?", "你會說英文嗎？"]
+    ],
+    help: [
+      ["Ayuda, por favor.", "請幫幫我。"]
+    ]
+  };
+
+  /* 「西文」：現在這一項的全螢幕大字——店名、地址、幾句該說的西班牙文（下面小字是中文意思）。版型沿用 openDriver。 */
+  function openSpanish() {
+    var e = currentEvent();
+    if (!e) { toast("還沒有行程"); return; }
+    var body = openModal("說西班牙文");
+    $modal.classList.add("driver");
+    body.appendChild(el("div", "es-meta", e.title + "　" + e.day_label + " " + e.time_label));
+    if (e.location) {
+      var i = e.location.indexOf(",");
+      body.appendChild(el("div", "drv-name", i > 0 ? e.location.slice(0, i) : e.location));
+      if (i > 0) body.appendChild(el("div", "drv-addr", e.location.slice(i + 1).trim()));
+    }
+    (PHRASES[e.category] || PHRASES.prep).concat(PHRASES.help).forEach(function (p) {
+      var box = el("div", "es-item");
+      var es = el("div", "es-line", p[0]);
+      es.lang = "es";
+      box.appendChild(es);
+      box.appendChild(el("div", "es-zh", p[1]));
+      body.appendChild(box);
+    });
+  }
+
+  function openNav() {
+    var e = currentEvent();
+    if (!e || !e.location) return;
+    window.open("https://www.google.com/maps/dir/?api=1&destination=" + encodeURIComponent(e.location),
+                "_blank", "noopener");
+  }
+
+  /* 沒住宿、或現在這一項沒填地點，對應的按鈕就藏起來。藏／現會讓頂欄多一排或少一排：
+     高度變了就重算吸附線，不然焦點卡會偏一小段。 */
+  function updateQuick() {
+    var h0 = headerBottom();
+    var cur = currentEvent();
+    $homeBtn.hidden = !tonightLodging();
+    $navBtn.hidden = !(cur && cur.location);
+    if (headerBottom() !== h0) { applyScrollPadding(); setupObserver(); }
+  }
+  $esBtn.addEventListener("click", openSpanish);
+  $navBtn.addEventListener("click", openNav);
+  $homeBtn.addEventListener("click", function () {
+    var home = tonightLodging();
+    if (home) openDriver(home);
+  });
+
   // ------------------------------------------------------------------ 總覽
   /* 整趟行程一列一個標題，中間一條金色「現在」線。開在底部面板裡，主時間軸的位置完全不動；
      點一列 → 關掉面板，走跟日期軌同一條 jumpToCard() 跳到那張卡。 */
@@ -1313,6 +1385,97 @@
       var r = line.getBoundingClientRect(), b = box.getBoundingClientRect();
       box.scrollTop += r.top - b.top - b.height * 0.33;
     }
+  }
+
+  /* ---- 總覽的交通段：導航 App 式（出發點／路線／抵達點）。只改交通與「出門」的畫法，其餘列照舊 ---- */
+  function placeName(loc) {      // 地點欄「店名, 街道, 郵遞區號 城市」→ 店名
+    loc = loc || "";
+    var i = loc.indexOf(",");
+    return (i > 0 ? loc.slice(0, i) : loc).trim();
+  }
+  function hmToMin(hm) { return parseInt(hm.slice(0, 2), 10) * 60 + parseInt(hm.slice(3, 5), 10); }
+  function minToHm(m) { m = ((m % 1440) + 1440) % 1440; return pad(Math.floor(m / 60)) + ":" + pad(m % 60); }
+  /* 秒 → 「約 N 分鐘」「約 H 小時 M 分」 */
+  function durText(sec) {
+    var m = Math.round(sec / 60);
+    if (m < 60) return "約 " + m + " 分鐘";
+    return "約 " + Math.floor(m / 60) + " 小時" + (m % 60 ? " " + (m % 60) + " 分" : "");
+  }
+  /* 空檔的字：一小時以上寫「轉乘等候 X 小時 Y 分」，不到一小時寫「等 M 分鐘」 */
+  function waitText(min) {
+    if (min < 60) return "等 " + min + " 分鐘";
+    return "轉乘等候 " + Math.floor(min / 60) + " 小時" + (min % 60 ? " " + (min % 60) + " 分" : "");
+  }
+  /* travel_note 裡的「約 24 分」「約 24–26 分」→ 取上限的分鐘數；沒寫分鐘就是 0（不猜） */
+  function noteMinutes(note) {
+    var m = /約\s*(\d+)(?:\s*[–—~\-－]\s*(\d+))?\s*分/.exec(note || "");
+    return m ? parseInt(m[2] || m[1], 10) : 0;
+  }
+  function legCells(row, cls, time, label, place, join, tk) {
+    row.appendChild(el("span", "ov-t ov-lt " + cls, time));
+    var d = el("span", "ov-dotc " + cls + (join ? " join" : ""));
+    d.appendChild(el("span", "ov-dot"));
+    row.appendChild(d);
+    var t = el("span", "ov-lx");
+    t.appendChild(el("span", "ov-lbl", label));
+    if (place) t.appendChild(el("span", "ov-pl", place));
+    if (tk) t.appendChild(el("span", "ov-tk", " 🎫"));
+    row.appendChild(t);
+  }
+  /* 交通列的內容。回傳有沒有畫「抵達」那一行（沒畫的話，後面接一筆 leg=arrive 的就接在它下面） */
+  function fillLeg(row, e, tk, join) {
+    var arrPlace = e.arrival_place;
+    if (!arrPlace && e.city.indexOf("→") >= 0) arrPlace = e.city.split("→").pop().trim();
+    if (e.leg === "arrive") {
+      legCells(row, "arr", e.time_label.slice(0, 5), "抵達", placeName(e.location) || arrPlace, join, tk);
+      return false;
+    }
+    var hasArr = e.leg !== "depart" && !!e.end_at;
+    legCells(row, "dep", e.time_label.slice(0, 5), "出發", placeName(e.location));
+    row.appendChild(el("span"));
+    row.appendChild(el("span", "ov-vl"));
+    var chips = el("span", "ov-chips");
+    chips.appendChild(el("span", "ov-ct", ((CAT[e.category] || {}).icon || "") + " " + e.title));
+    if (e.service_no) chips.appendChild(el("span", "ov-cs", e.service_no));
+    if (e.end_ts != null && e.end_ts > e.start_ts) chips.appendChild(el("span", "ov-cs", durText(e.end_ts - e.start_ts)));
+    if (e.platform) chips.appendChild(el("span", "ov-pill", e.platform));
+    if (tk) chips.appendChild(el("span", "ov-tk", "🎫"));
+    row.appendChild(chips);
+    if (hasArr) legCells(row, "arr", e.end_at.slice(11, 16), "抵達", arrPlace || "");
+    return hasArr;
+  }
+  /* 出門那一列：幾點出門、怎麼去；travel_note 有寫分鐘才算預計到達與等候，沒寫就什麼都不推算 */
+  function accessRow(e, past, jump) {
+    var row = el("button", "ov-row ov-acc" + (past ? " past" : ""));
+    row.type = "button";
+    row.appendChild(el("span", "ov-t", e.leave_at));
+    var b = el("span", "ov-acc-b");
+    b.appendChild(el("span", null, "出門" + (e.travel_note ? "・" + e.travel_note : "")));
+    var n = noteMinutes(e.travel_note);
+    if (n) {
+      var arrive = hmToMin(e.leave_at) + n;
+      var txt = "預計 " + minToHm(arrive) + " 到";
+      if (e.category === "transport") {
+        var w = (hmToMin(e.time_label.slice(0, 5)) - arrive + 1440) % 1440;
+        if (w <= 180) txt += "・等 " + w + " 分鐘";
+      }
+      b.appendChild(el("span", "ov-acc-n", txt));
+    }
+    row.appendChild(b);
+    row.addEventListener("click", jump);
+    return row;
+  }
+  /* 兩段交通之間的空檔：同時區、前一段有結束時間（或前一筆是 leg=arrive，就以它的時間為準）、
+     後一段不是只有抵達，而且空檔在 0～24 小時之間 */
+  function transferWait(prev, e) {
+    if (!prev || prev.category !== "transport" || e.category !== "transport" || e.leg === "arrive") return "";
+    if (prev.tz !== e.tz) return "";
+    var base = prev.leg === "arrive" ? prev.start_ts : prev.end_ts;
+    if (base == null) return "";
+    var gap = e.start_ts - base;
+    if (gap <= 0 || gap > 86400) return "";
+    var m = Math.round(gap / 60);
+    return m ? waitText(m) : "";
   }
 
   /* 時鐘每次跳動都會叫這裡。版面只有在資料或「現在」的位置變了才重建（重建時保留捲動位置），
@@ -1362,10 +1525,11 @@
     var lineAboveHeader = atBoundary && dateIn(now, events[cut].tz) !== events[cut].day_key;
     var todayKey = dateIn(now, (events[Math.min(cut, events.length - 1)] || {}).tz);
 
-    var lastSec = null;
+    var lastSec = null, prevOpen = null;   // prevOpen：上一列是還沒畫「抵達」的交通列（給 leg=arrive 接上去）
     events.forEach(function (e, i) {
       var g = sec[e.day_key];
-      if (g !== lastSec) {
+      var newDay = g !== lastSec;
+      if (newDay) {
         if (i === cut && lineAboveHeader) body.appendChild(nowLine());
         lastSec = g;
         // 城市欄常寫成「馬德里 → 托雷多」：拆開、去掉連續重複，整天串成一條「馬德里→托雷多→馬德里」
@@ -1382,25 +1546,44 @@
         if (g.key !== "prep" && cities.length) h.appendChild(el("span", "ov-day-c", cities.join("→")));
         body.appendChild(h);
       }
-      if (i === cut && !lineAboveHeader) body.appendChild(nowLine());
+      var headed = false;
+      if (i === cut && !lineAboveHeader) { body.appendChild(nowLine()); headed = true; }
       var isRun = running.indexOf(e.id) >= 0;
       var tk = ticketState(e, now);
-      var row = el("button", "ov-row" + (isRun ? " running" : (hasEnded(e, now) ? " past" : "")) +
-                             (tk === "today" ? " tk-today" : ""));
-      row.type = "button";
-      // 行前準備那段跨好幾週：寫日期，不寫時刻
-      row.appendChild(el("span", "ov-t", g.key === "prep" ? e.day_key.slice(5).replace("-", "/")
-                                                           : e.time_label.slice(0, 5)));
-      row.appendChild(el("span", "ov-i", (CAT[e.category] || {}).icon || "•"));
-      row.appendChild(el("span", "ov-title", e.title));
-      if (tk) row.appendChild(el("span", "ov-tk", "🎫"));
-      row.addEventListener("click", function () {
+      var ended = hasEnded(e, now);
+      var isPrep = g.key === "prep";
+      var jump = function () {
         closeModal();
         // 等面板收掉、頁面解鎖後再跳，否則落點是用鎖住時的版面算的
         requestAnimationFrame(function () {
           requestAnimationFrame(function () { jumpToCard(cardById(e.id)); });
         });
-      });
+      };
+      var isLeg = !isPrep && e.category === "transport";
+      if (isLeg && !headed && !newDay) {
+        var wt = transferWait(events[i - 1], e);
+        if (wt) { body.appendChild(el("div", "ov-wait", wt)); headed = true; }
+      }
+      if (!isPrep && e.leave_at) { body.appendChild(accessRow(e, ended, jump)); headed = true; }
+      var row = el("button", "ov-row" + (isLeg ? " ov-leg" : "") +
+                             (isRun ? " running" : (ended ? " past" : "")) +
+                             (tk === "today" ? " tk-today" : ""));
+      row.type = "button";
+      if (isLeg) {
+        var join = e.leg === "arrive" && prevOpen && !headed && !newDay;
+        var hasArr = fillLeg(row, e, tk, join);
+        if (join) { prevOpen.classList.add("ov-cont"); row.classList.add("ov-join"); }
+        prevOpen = hasArr || e.leg === "arrive" ? null : row;
+      } else {
+        prevOpen = null;
+        // 行前準備那段跨好幾週：寫日期，不寫時刻
+        row.appendChild(el("span", "ov-t", isPrep ? e.day_key.slice(5).replace("-", "/")
+                                                  : e.time_label.slice(0, 5)));
+        row.appendChild(el("span", "ov-i", (CAT[e.category] || {}).icon || "•"));
+        row.appendChild(el("span", "ov-title", e.title));
+        if (tk) row.appendChild(el("span", "ov-tk", "🎫"));
+      }
+      row.addEventListener("click", jump);
       body.appendChild(row);
     });
     if (cut === events.length) body.appendChild(nowLine());
@@ -1663,15 +1846,6 @@
     });
     body.appendChild(form);
     setTimeout(function () { input.focus(); }, 50);
-  }
-
-  if ($gateLogout) {
-    $gateLogout.addEventListener("click", function () {
-      $gateLogout.disabled = true;
-      fetch("/_hgn/logout", { method: "POST", credentials: "same-origin", cache: "no-store" })
-        .then(function () { clearSaved(); location.reload(); })
-        .catch(function () { $gateLogout.disabled = false; toast("沒網路，沒完成。有訊號再試一次"); });
-    });
   }
 
   /* 頂欄的「編輯」按鈕 2026-12-13 拿掉了（行程一律由 agent 透過 API 改）。state.editing 永遠是 false，

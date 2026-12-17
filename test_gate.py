@@ -150,10 +150,10 @@ class GateAuthTests(unittest.TestCase):
         unauth_dl = self.client.get(stored_url)
         self.assertEqual(unauth_dl.status_code, 401)
 
-        # Also check index HTML renders unlocked title and gate logout UI element
+        # Index HTML renders; the header no longer carries a gate user name or logout button
         idx = self.client.get("/", headers={"X-HGN-Gate": hdr})
         self.assertEqual(idx.status_code, 200)
-        self.assertIn("gateLogout", idx.text)
+        self.assertNotIn("gateLogout", idx.text)
 
     def test_valid_header_with_key_file(self):
         os.environ.pop("TRIPCOMPANION_GATE_KEY", None)
