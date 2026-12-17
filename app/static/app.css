@@ -468,6 +468,8 @@ textarea{min-height:5rem;resize:vertical}
 .ov-row.ov-acc{align-items:flex-start;padding-top:.15rem;padding-bottom:.15rem;font-size:.82rem;color:var(--dim)}
 .ov-acc-b{display:flex;flex-direction:column;min-width:0;overflow-wrap:anywhere}
 .ov-acc-n{color:var(--fg)}
+/* 預留時間要做的事（安檢、報到…）：接在等候字樣下面，一般字重 */
+.ov-plan{display:block;font-weight:400;color:var(--fg);line-height:1.35;margin-top:.1rem}
 .ov-wait{margin:.05rem 0 .05rem 3.3em;padding:.05rem 0 .05rem .6rem;border-left:2px dashed var(--dim);
   font-size:.82rem;font-weight:600;color:var(--dim)}
 

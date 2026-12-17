@@ -1900,6 +1900,16 @@
     if (hasArr) legCells(row, "arr", e.end_at.slice(11, 16), "抵達", arrPlace || "");
     return hasArr;
   }
+  /* 備註裡「預留：」開頭的那一行，就是空檔裡預先排好要做的事（安檢、報到、找月台）。
+     總覽把「等候」改寫成「預留」，並把這一行接在下面；卡片上它就是一般的備註。 */
+  function bufferPlan(e) {
+    var lines = String((e && e.notes) || "").split("\n");
+    for (var i = 0; i < lines.length; i++) {
+      var m = /^\s*預留[:：]\s*(.+)$/.exec(lines[i].replace(/<[^>]*>/g, ""));
+      if (m) return m[1].trim();
+    }
+    return "";
+  }
   /* 出門那一列：幾點出門、怎麼去；travel_note 有寫分鐘才算預計到達與等候，沒寫就什麼都不推算 */
   function accessRow(e, past, jump) {
     var row = el("button", "ov-row ov-acc" + (past ? " past" : ""));
@@ -1908,15 +1918,17 @@
     var b = el("span", "ov-acc-b");
     b.appendChild(el("span", null, "出門" + (e.travel_note ? "・" + e.travel_note : "")));
     var n = noteMinutes(e.travel_note);
+    var plan = bufferPlan(e);
     if (n) {
       var arrive = hmToMin(e.leave_at) + n;
       var txt = "預計 " + minToHm(arrive) + " 到";
       if (e.category === "transport") {
         var w = (hmToMin(e.time_label.slice(0, 5)) - arrive + 1440) % 1440;
-        if (w <= 180) txt += "・等候 " + w + " 分鐘";
+        if (w <= 180) txt += (plan ? "・預留 " : "・等候 ") + w + " 分鐘";
       }
       b.appendChild(el("span", "ov-acc-n", txt));
     }
+    if (plan) b.appendChild(el("span", "ov-plan", plan));
     row.appendChild(b);
     row.addEventListener("click", jump);
     return row;
@@ -2020,7 +2032,12 @@
       var isLeg = !isPrep && e.category === "transport";
       if (isLeg && !headed && !newDay) {
         var wt = transferWait(events[i - 1], e);
-        if (wt) { body.appendChild(el("div", "ov-wait", wt)); headed = true; }
+        if (wt) {
+          var wp = bufferPlan(e), wd = el("div", "ov-wait", wp ? wt.replace("轉乘等候", "預留") : wt);
+          if (wp) wd.appendChild(el("span", "ov-plan", wp));
+          body.appendChild(wd);
+          headed = true;
+        }
       }
       if (!isPrep && e.leave_at) { body.appendChild(accessRow(e, ended, jump)); headed = true; }
       var row = el("button", "ov-row" + (isLeg ? " ov-leg" : "") +
