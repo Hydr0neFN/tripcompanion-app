@@ -1284,12 +1284,12 @@
       ["¿Dónde está la salida?", "出口在哪裡？"]
     ],
     sight: [
-      ["Cuatro entradas, por favor.", "四張票，麻煩了。"],
+      ["Cuatro entradas, por favor.", "麻煩四張票。"],
       ["¿Dónde está la entrada?", "入口在哪裡？"],
       ["¿Dónde están los baños?", "廁所在哪裡？"]
     ],
     meal: [
-      ["Una mesa para cuatro, por favor.", "四位，麻煩了。"],
+      ["Una mesa para cuatro, por favor.", "麻煩四位。"],
       ["¿Qué nos recomienda?", "有什麼推薦的嗎？"],
       ["La cuenta, por favor.", "麻煩結帳。"]
     ],
@@ -1310,7 +1310,7 @@
   /* 「西文」：現在這一項的全螢幕大字——店名、地址、幾句該說的西班牙文（下面小字是中文意思）。版型沿用 openDriver。 */
   function openSpanish() {
     var e = currentEvent();
-    if (!e) { toast("還沒有行程"); return; }
+    if (!e) { toast("目前沒有行程"); return; }
     var body = openModal("說西班牙文");
     $modal.classList.add("driver");
     body.appendChild(el("div", "es-meta", e.title + "　" + e.day_label + " " + e.time_label));
@@ -1401,9 +1401,9 @@
     if (m < 60) return "約 " + m + " 分鐘";
     return "約 " + Math.floor(m / 60) + " 小時" + (m % 60 ? " " + (m % 60) + " 分" : "");
   }
-  /* 空檔的字：一小時以上寫「轉乘等候 X 小時 Y 分」，不到一小時寫「等 M 分鐘」 */
+  /* 空檔的字：一小時以上寫「轉乘等候 X 小時 Y 分」，不到一小時寫「轉乘等候 M 分鐘」 */
   function waitText(min) {
-    if (min < 60) return "等 " + min + " 分鐘";
+    if (min < 60) return "轉乘等候 " + min + " 分鐘";
     return "轉乘等候 " + Math.floor(min / 60) + " 小時" + (min % 60 ? " " + (min % 60) + " 分" : "");
   }
   /* travel_note 裡的「約 24 分」「約 24–26 分」→ 取上限的分鐘數；沒寫分鐘就是 0（不猜） */
@@ -1457,7 +1457,7 @@
       var txt = "預計 " + minToHm(arrive) + " 到";
       if (e.category === "transport") {
         var w = (hmToMin(e.time_label.slice(0, 5)) - arrive + 1440) % 1440;
-        if (w <= 180) txt += "・等 " + w + " 分鐘";
+        if (w <= 180) txt += "・等候 " + w + " 分鐘";
       }
       b.appendChild(el("span", "ov-acc-n", txt));
     }
