@@ -1307,21 +1307,19 @@
     tickClock();
   }
 
-  function renderGateUi() {
-    if (state.gate) {
-      var pc = document.querySelector(".passcode");
-      if (pc) {
-        pc.remove();
-        document.documentElement.style.overflow = "";
-        document.body.style.overflow = "";
-      }
-    }
+  /* 網站在 passkey gate 後面，PIN 畫面 2026-12-17 拿掉了。伺服器回 401 時一律回 gate 登入頁；
+     60 秒內已經導過一次就不再導（gate 登入了伺服器還是不認，會來回跳），改成跳一行提示。 */
+  function toGateLogin() {
+    var key = "tc-login-redirect-at", last = 0;
+    try { last = +sessionStorage.getItem(key) || 0; } catch (e) { /* 無痕模式 */ }
+    if (Date.now() - last < 60000) { toast("登入沒成功，請把 app 關掉再開一次"); return; }
+    try { sessionStorage.setItem(key, String(Date.now())); } catch (e) { /* 無痕模式 */ }
+    location.replace("/_hgn/login?next=" + encodeURIComponent(location.pathname + location.search));
   }
 
   function syncAuth() {
     return api("/api/auth").then(function (d) {
       state.gate = !!(d && d.gate);
-      renderGateUi();
     }).catch(function () { /* 沒網路時保留現狀 */ });
   }
 
@@ -1331,11 +1329,10 @@
       saveState(d, at);
       applyState(d, at, false, force);
     }).catch(function (err) {
-      // 沒解鎖（或 100 天過期、PIN 換了）：整個網站鎖著，直到輸入 PIN；舊資料一律清掉
+      // 伺服器說沒登入（gate 的身分沒帶到）：舊資料一律清掉，回 passkey 登入頁。PIN 已經不用了
       if (err.status === 401) {
         clearSaved();
-        state.pinLen = (err.data && err.data.pin_len) || 0;
-        openPin();
+        toGateLogin();
         return;
       }
       console.warn("refresh failed", err);
@@ -2176,138 +2173,6 @@
     });
     box.appendChild(up);
     return box;
-  }
-
-  /* iOS 解鎖畫面式的 PIN：位數固定、按滿自動送出、錯了整排點點抖一下再清空。
-     伺服器只給位數（pin_len）；PIN 不是純數字時給 0，退回下面的一般輸入框。 */
-
-  /* 網站鎖著時才會叫到這裡（refresh 拿到 401）。輪詢每 30 秒還會再叫一次，已經開著就別疊第二層。
-     沒有「取消」：關掉只剩一片空白，沒意義。 */
-  function openPin() {
-    if (state.gate || document.querySelector(".passcode") || !$modal.hidden) return;
-    if (!state.pinLen) { openPinForm(); return; }
-    var len = state.pinLen, digits = "", busy = false;
-    var ov = el("div", "passcode");
-    ov.setAttribute("role", "dialog");
-    ov.setAttribute("aria-modal", "true");
-    ov.setAttribute("aria-label", "輸入 PIN 進入編輯模式");
-
-    var head = el("div", "pc-head");
-    head.appendChild(el("div", "pc-title", "輸入 PIN"));
-    var sub = el("div", "pc-sub", "解鎖後即可查看行程");
-    sub.setAttribute("aria-live", "polite");
-    head.appendChild(sub);
-    var dots = el("div", "pc-dots");
-    for (var i = 0; i < len; i++) dots.appendChild(el("span", "pc-dot"));
-    head.appendChild(dots);
-    ov.appendChild(head);
-
-    var pad = el("div", "pc-pad");
-    function key(n) {
-      var b = el("button", "pc-key");
-      b.type = "button";
-      b.setAttribute("aria-label", String(n));
-      b.appendChild(el("span", "pc-num", String(n)));
-      // 按下就算（iOS 也是），不等手指放開；click 只接鍵盤觸發的（detail === 0）
-      b.addEventListener("pointerdown", function (e) {
-        e.preventDefault();
-        b.classList.add("down");
-        press(String(n));
-      });
-      ["pointerup", "pointerleave", "pointercancel"].forEach(function (t) {
-        b.addEventListener(t, function () { b.classList.remove("down"); });
-      });
-      b.addEventListener("click", function (e) { if (e.detail === 0) press(String(n)); });
-      return b;
-    }
-    for (var n = 1; n <= 9; n++) pad.appendChild(key(n));
-    pad.appendChild(el("span"));
-    pad.appendChild(key(0));
-    var act = el("button", "pc-act");
-    act.type = "button";
-    act.addEventListener("click", back);
-    pad.appendChild(act);
-    ov.appendChild(pad);
-
-    function paint() {
-      for (var k = 0; k < len; k++) dots.children[k].classList.toggle("on", k < digits.length);
-      act.textContent = "刪除";
-      act.style.visibility = digits ? "" : "hidden";
-    }
-    function press(d) {
-      if (busy || digits.length >= len) return;
-      digits += d;
-      paint();
-      // 最後一顆點先亮一下再送，不然看起來像沒按到
-      if (digits.length === len) { busy = true; setTimeout(submit, 120); }
-    }
-    function back() {
-      if (busy) return;
-      digits = digits.slice(0, -1);
-      paint();
-    }
-    function submit() {
-      api("/api/auth", { json: { pin: digits } })
-        .then(function () {
-          ov.classList.add("ok");
-          setTimeout(function () { close(); toast("已解鎖"); refresh(true); }, 220);
-        })
-        .catch(function (x) {
-          sub.textContent = x.message;
-          sub.classList.add("bad");
-          if (navigator.vibrate) navigator.vibrate([30, 50, 30]);
-          dots.classList.remove("shake");
-          void dots.offsetWidth;          // 重播動畫
-          dots.classList.add("shake");
-          setTimeout(function () { digits = ""; paint(); busy = false; }, 420);
-        });
-    }
-    function onKey(e) {
-      if (/^[0-9]$/.test(e.key)) { e.preventDefault(); press(e.key); }
-      else if (e.key === "Backspace") { e.preventDefault(); back(); }
-    }
-    function close() {
-      document.removeEventListener("keydown", onKey);
-      ov.remove();
-      document.documentElement.style.overflow = "";
-      document.body.style.overflow = "";
-    }
-
-    paint();
-    document.addEventListener("keydown", onKey);
-    document.documentElement.style.overflow = "hidden";
-    document.body.style.overflow = "hidden";
-    document.body.appendChild(ov);
-  }
-
-  function openPinForm() {
-    if (state.gate) return;
-    var body = openModal("編輯模式");
-    var form = el("form");
-    form.appendChild(el("div", "modal-hint", "輸入共用 PIN 解鎖；解鎖後可以查看與修改行程。"));
-    var l = el("label", "f");
-    l.appendChild(el("span", null, "PIN"));
-    var input = el("input", "pin-input");
-    input.type = "password";
-    input.inputMode = "numeric";
-    input.autocomplete = "off";
-    input.name = "pin";
-    l.appendChild(input);
-    form.appendChild(l);
-    var err = el("div", "err");
-    form.appendChild(err);
-    var go = el("button", "btn", "進入編輯模式");
-    go.type = "submit";
-    form.appendChild(go);
-    form.addEventListener("submit", function (e) {
-      e.preventDefault();
-      go.disabled = true;
-      api("/api/auth", { json: { pin: input.value } })
-        .then(function () { closeModal(); toast("已解鎖"); refresh(true); })
-        .catch(function (x) { err.textContent = x.message; go.disabled = false; input.value = ""; });
-    });
-    body.appendChild(form);
-    setTimeout(function () { input.focus(); }, 50);
   }
 
   /* 頂欄的「編輯」按鈕 2026-12-13 拿掉了（行程一律由 agent 透過 API 改）。state.editing 永遠是 false，
