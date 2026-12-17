@@ -16,7 +16,8 @@
   var DEBUG_NOW = qs.get("debug_now") || "";
 
   var state = { events: [], nightPrep: [], stale: false, liveAt: 0, rev: -1, editing: false, nowTs: 0, fetchedAt: 0,
-                clockLabel: "", tzChoices: [], tripTz: "", gate: false };
+                clockLabel: "", tzChoices: [], tripTz: "", gate: false,
+                live: { trains: {}, weather: { days: {}, warnings: {} } } };
   var PEEK = 8;                 // 焦點卡離頂欄的距離（px）。原本是 64，讓前一張露臉；那條被壓暗的殘影擋視線，已拿掉
   var focusEventId = null;      // 停在錨線上的那張 — 只換高亮，不動版面
   var expandedEventId = null;   // 真正展開內容的那張 — 只在捲動停止時才換
@@ -411,6 +412,135 @@
     return rf;
   }
 
+  // ---------------------------------------------------------- 即時資料
+  /* 火車誤點（Renfe）、天氣（Open-Meteo）、氣象警報（MeteoAlarm）。全部由伺服器的背景工作定時抓好、
+     放在 /api/state 的 live 裡；這裡只負責畫。沒有資料、資料太舊 → 什麼都不畫，絕不顯示錯誤。 */
+  var TRAIN_FRESH = 600;            // 誤點資料超過 10 分鐘就不顯示
+  var WX_STALE = 3 * 3600;          // 天氣超過 3 小時沒更新 → 字變淡
+  var RENFE_RE = /\b(?:ave|avant|avlo|alvia|intercity|euromed|regional|renfe|md|ld)\b\W*\d{3,5}\b/i;
+  var LEVEL_ZH = { yellow: "黃色", orange: "橘色", red: "紅色" };
+  function isRenfe(e) {
+    return e.category === "transport" && e.leg !== "arrive" && RENFE_RE.test(e.service_no || "");
+  }
+  function trainLive(e, now) {
+    var v = state.live.trains[e.id];
+    return v && now - v.updated_ts <= TRAIN_FRESH ? v : null;
+  }
+  function platformHintDue(e, now) {   // 開車前 60 分鐘內、月台還沒填：提醒月台公布得晚
+    return isRenfe(e) && !e.platform && now >= e.start_ts - 3600 && now < e.start_ts;
+  }
+  function hmIn(ts) {
+    try {
+      return new Intl.DateTimeFormat("en-GB", { timeZone: state.tripTz || "UTC", hour: "2-digit", minute: "2-digit",
+        hourCycle: "h23" }).format(new Date(ts * 1000));
+    } catch (err) { return ""; }
+  }
+  function delayText(v) {
+    return v.status === "late" ? "晚 " + v.delay_min + " 分鐘" :
+           v.status === "early" ? "早 " + (-v.delay_min) + " 分鐘" : "準點";
+  }
+  function liveBadge(v) { return el("span", "live-badge " + v.status, delayText(v)); }
+  function liveUpdated(v) { return el("span", "live-upd", hmIn(v.updated_ts) + " 更新"); }
+  /* 卡片上的即時區：誤點標籤＋更新時間、資料來源、月台提醒。都沒有就回 null */
+  function liveRow(e, now) {
+    var v = trainLive(e, now), hint = platformHintDue(e, now);
+    if (!v && !hint) return null;
+    var box = el("div", "live");
+    if (v) {
+      var line = el("div", "live-line");
+      line.appendChild(liveBadge(v));
+      line.appendChild(liveUpdated(v));
+      box.appendChild(line);
+      box.appendChild(el("div", "live-credit", "資料來源：Renfe"));
+    }
+    if (hint) box.appendChild(el("div", "live-hint", "月台通常開車前 10–20 分鐘才公布，請看車站看板"));
+    return box;
+  }
+  /* WMO 天氣碼 → 圖示 */
+  function wxIcon(c) {
+    if (c <= 1) return "☀️";
+    if (c === 2) return "⛅";
+    if (c === 3) return "☁️";
+    if (c === 45 || c === 48) return "🌫️";
+    if (c >= 95) return "⛈️";
+    if ((c >= 71 && c <= 77) || c === 85 || c === 86) return "🌨️";
+    return c >= 51 ? "🌧️" : "☁️";
+  }
+  function wxNode(day, cls) {
+    var d = state.live.weather.days[day];
+    if (!d) return null;
+    var n = el("span", cls, wxIcon(d.code) + " " + Math.round(d.tmin) + "–" + Math.round(d.tmax) + "°C・降雨 " + d.pop + "%");
+    if (nowTs() - d.updated_ts > WX_STALE) n.classList.add("stale");
+    return n;
+  }
+  /* 今天、明天的警報（旅程時區的日期），已按等級排好 */
+  function activeWarnings() {
+    var now = nowTs(), out = [];
+    [dateIn(now, state.tripTz), dateIn(now + 86400, state.tripTz)].forEach(function (d) {
+      (state.live.weather.warnings[d] || []).forEach(function (w) {
+        if (!out.some(function (x) { return x.title === w.title && x.onset === w.onset; })) out.push(w);
+      });
+    });
+    var rank = { red: 3, orange: 2, yellow: 1 };
+    out.sort(function (a, b) { return (rank[b.level] || 0) - (rank[a.level] || 0); });
+    return out;
+  }
+  function localStamp(iso) {
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return iso;
+    try {
+      var p = {};
+      new Intl.DateTimeFormat("en-GB", { timeZone: state.tripTz || "UTC", month: "2-digit", day: "2-digit",
+        hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
+        .formatToParts(d).forEach(function (x) { p[x.type] = x.value; });
+      return p.month + "/" + p.day + " " + p.hour + ":" + p.minute;
+    } catch (err) { return iso; }
+  }
+  /* 頁首下面那條細橫幅。放在 .topbar 裡面：量錨線用的是頁首高度，橫幅出現或消失時錨線跟著走 */
+  var $alert = document.getElementById("alertBar");
+  function paintAlert() {
+    var ws = activeWarnings();
+    var was = !$alert.hidden;
+    if (!ws.length) {
+      $alert.hidden = true;
+    } else {
+      var w = ws[0];
+      $alert.hidden = false;
+      $alert.className = "alertbar " + w.level;
+      $alert.textContent = "⚠️ 氣象警報（" + (LEVEL_ZH[w.level] || "") + "）：" + w.title +
+                           (ws.length > 1 ? "　等 " + ws.length + " 則" : "");
+    }
+    if (was !== !$alert.hidden) applyScrollPadding();
+  }
+  $alert.addEventListener("click", function () {
+    var ws = activeWarnings();
+    if (!ws.length) return;
+    var body = openModal("氣象警報");
+    ws.forEach(function (w) {
+      var row = el("div", "wa-item " + w.level);
+      row.appendChild(el("div", "wa-head", "⚠️ " + (LEVEL_ZH[w.level] || "") + "警報"));
+      row.appendChild(el("div", "wa-title", w.title));
+      row.appendChild(el("div", "wa-time", "開始 " + localStamp(w.onset) + "　結束 " + localStamp(w.expires)));
+      body.appendChild(row);
+    });
+    body.appendChild(el("div", "wa-credit", "警報資料：MeteoAlarm"));
+  });
+  /* 時間軸／總覽要不要重畫：只認畫面上看得到的東西，伺服器每分鐘換一次更新時間也不會白白重畫 */
+  function liveSig(now) {
+    var p = [];
+    state.events.forEach(function (e) {
+      if (!isRenfe(e)) return;
+      var v = trainLive(e, now);
+      p.push(e.id + (v ? ":" + v.delay_min + ":" + v.updated_ts : "") + (platformHintDue(e, now) ? "h" : ""));
+    });
+    var w = state.live.weather;
+    var days = Object.keys(w.days).map(function (d) {
+      var x = w.days[d];
+      return d + x.code + x.tmax + x.tmin + x.pop + (now - x.updated_ts > WX_STALE ? "s" : "");
+    });
+    return p.join(",") + "~" + days.join(",") + "~" + JSON.stringify(w.warnings);
+  }
+
   function buildCard(e, cls, focusKind, neighbours, dayLabel) {
     var cat = CAT[e.category] || CAT.sight;
     var card = el("article", "card " + cls);
@@ -419,7 +549,12 @@
 
     // 日期標籤放在卡片「裡面」。獨立的分隔元素會在時間軸上留下一段沒有吸附點的
     // 空隙，mandatory 吸附在那裡判定容易翻面，正是日期線附近彈跳的來源。
-    if (dayLabel) card.appendChild(el("div", "day-tag", dayLabel));
+    if (dayLabel) {
+      var dt = el("div", "day-tag", dayLabel);
+      var wx = wxNode(e.day_key, "day-wx");
+      if (wx) dt.appendChild(wx);
+      card.appendChild(dt);
+    }
     if (neighbours.evening) {
       card.classList.add("evening");
       var nb = nightBlock(neighbours.evening, e);
@@ -457,6 +592,8 @@
     hm.appendChild(el("div", "card-title", e.title));
     if (e.city) hm.appendChild(el("div", "card-city", cat.label + "・" + e.city));
     head.appendChild(hm);
+    var lr = liveRow(e, nowTs());
+    if (lr) head.appendChild(lr);
     head.addEventListener("click", function () {
       alignCard(card, true);    // 點哪張就把哪張滑到錨線上展開
     });
@@ -572,12 +709,16 @@
     var now = nowTs();
     var f = focusInfo(events, now);
     var evening = eveningInfo(events, f, now);
-    var key = [state.rev, f.idx, f.kind, state.editing, evening ? evening.word : "",
-               dateIn(now, state.tripTz)].join("|");   // 日期一換，「今天要用的票」就換一張
+    var base = [state.rev, f.idx, f.kind, state.editing, evening ? evening.word : "",
+                dateIn(now, state.tripTz)].join("|");   // 日期一換，「今天要用的票」就換一張
+    var key = base + "#" + liveSig(now);
     if (key === lastRenderKey && !pendingScrollToNow) return;
+    // 只有即時資料變了、而手指正在捲：版面高度不能在捲動中改，等放手後下一輪再畫
+    if ((touching || gliding || jumping) && lastRenderKey.indexOf(base + "#") === 0 && !pendingScrollToNow) return;
     lastRenderKey = key;
 
     var anchor = topAnchor();
+    paintAlert();
     var followingNow = focusEventId != null && focusEventId === lastNowId;
     focusCard = expandedCard = null;
     var frag = document.createDocumentFragment();
@@ -1150,6 +1291,7 @@
     state.tzChoices = d.tz_choices || [];
     state.nightPrep = d.night_prep || [];
     state.tripTz = d.trip_tz || "";
+    state.live = d.live || { trains: {}, weather: { days: {}, warnings: {} } };
     // 伺服器給的旅程時區牆上時間與 UTC 的差，用來在本機推進時鐘
     state.tzOffsetSec = tripTzOffset(d.now_ts, d.now_label);
     if (force) lastRenderKey = "";
@@ -1437,6 +1579,8 @@
     var chips = el("span", "ov-chips");
     chips.appendChild(el("span", "ov-ct", ((CAT[e.category] || {}).icon || "") + " " + e.title));
     if (e.service_no) chips.appendChild(el("span", "ov-cs", e.service_no));
+    var lv = trainLive(e, nowTs());
+    if (lv) { chips.appendChild(liveBadge(lv)); chips.appendChild(liveUpdated(lv)); }
     if (e.end_ts != null && e.end_ts > e.start_ts) chips.appendChild(el("span", "ov-cs", durText(e.end_ts - e.start_ts)));
     if (e.platform) chips.appendChild(el("span", "ov-pill", e.platform));
     if (tk) chips.appendChild(el("span", "ov-tk", "🎫"));
@@ -1491,7 +1635,7 @@
       if (cut === events.length && events[i].start_ts > now) cut = i;
     }
     var key = [state.rev, events.length, cut, running.join(","), state.stale ? state.liveAt : 0,
-               cut < events.length ? dateIn(now, events[cut].tz) : ""].join("|");
+               cut < events.length ? dateIn(now, events[cut].tz) : "", liveSig(now)].join("|");
     if (key === overviewKey) {
       var ln = body.querySelector(".ov-now");
       if (ln) ln.firstChild.textContent = nowLineText();
@@ -1544,6 +1688,8 @@
         var h = el("div", "ov-day" + (g.days.indexOf(todayKey) >= 0 ? " today" : ""));
         h.appendChild(el("span", "ov-day-d", g.key === "prep" ? g.full : e.day_label));
         if (g.key !== "prep" && cities.length) h.appendChild(el("span", "ov-day-c", cities.join("→")));
+        var owx = g.key !== "prep" ? wxNode(e.day_key, "ov-day-w") : null;
+        if (owx) h.appendChild(owx);
         body.appendChild(h);
       }
       var headed = false;
@@ -1587,6 +1733,7 @@
       body.appendChild(row);
     });
     if (cut === events.length) body.appendChild(nowLine());
+    if (Object.keys(state.live.weather.days).length) body.appendChild(el("div", "ov-credit", "天氣：Open-Meteo・警報：MeteoAlarm"));
     if (box) box.scrollTop = keep;
   }
   document.getElementById("overviewBtn").addEventListener("click", openOverview);

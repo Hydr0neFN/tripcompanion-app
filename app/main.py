@@ -18,7 +18,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from . import db
+from . import db, live
 from .schema import CATEGORIES, tz_badge, tz_display, valid_tz
 
 # 本機／Pi 上放的是真實行程（app/seed_local.py，不進 repo）；
@@ -110,6 +110,20 @@ def startup() -> None:
             print(f"[tripcompanion] seeded {n} events")
         db.bump_rev(con)
         con.commit()
+    finally:
+        con.close()
+    live.start(_live_events, TRIP_TZ)      # no-op when TC_LIVE=0
+
+
+@app.on_event("shutdown")
+def shutdown() -> None:
+    live.stop()
+
+
+def _live_events() -> list[dict]:
+    con = db.connect()
+    try:
+        return load_events(con)
     finally:
         con.close()
 
@@ -420,6 +434,7 @@ def api_state(request: Request):
         "title": TRIP_TITLE,
         "events": events,
         "night_prep": prep,
+        "live": live.snapshot(),
     })
     if user is None:
         renew_session(request, resp)

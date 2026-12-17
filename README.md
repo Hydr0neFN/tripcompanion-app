@@ -146,6 +146,18 @@ Environment variables only — nothing about a specific trip is hardcoded.
 | `TRIPCOMPANION_TZ` | `Europe/Madrid` | The trip's timezone; the whole timeline is pinned to it. Any IANA zone works — the editor's zone list is built from this plus whatever zones the data already uses, and the header clock is labelled from it. |
 | `TRIPCOMPANION_GATE_KEY_FILE` | **unset** (feature off) | Path to a file whose first line (stripped) is the hex HMAC-SHA256 key used to verify `X-HGN-Gate` headers from `hgn-gate`. |
 | `TRIPCOMPANION_GATE_KEY` | **unset** (feature off) | Inline hex HMAC key (used when `TRIPCOMPANION_GATE_KEY_FILE` is unset/empty). |
+| `TC_LIVE` | `1` | `0` turns off all background polling (Renfe delays, weather, warnings). Tests and `selfcheck.py` run with `0`. |
+| `TC_WEATHER_PLACES` | `data/weather_places.json` | Local file listing the place for each date (see *Live data*). Missing file = no weather. |
+
+### Live data
+
+With `TC_LIVE=1` one background thread polls public feeds and adds a `live` block to `/api/state`.
+
+- **Train delays** — events whose service number looks like a Renfe train (`AVE 02151`, `Avant 08292`, `Intercity 00437`) are matched to the Renfe GTFS-RT feed by 5-digit number and local start date. Polled every 60 s while a matched train is between 2 h before its start and 30 min after its end, else every 5 min. Shown as a badge (on time / late / early) that hides after 10 min without an update.
+- **Weather** — Open-Meteo forecast, hourly, per place and date. **Warnings** — MeteoAlarm Atom feed, every 30 min, for today and tomorrow only, yellow or higher. Both come from `weather_places.json` (not in git, because it reveals the route): `{"YYYY-MM-DD": {"name": "...", "lat": 0.0, "lon": 0.0, "meteoalarm": "area text"}}`. See `weather_places.example.json`. `meteoalarm` is matched as a case-insensitive substring of the warning area; leave it empty for no warnings.
+- Network errors keep the last value and never show an error. Standard library only.
+
+Credits: Renfe (train delays), Open-Meteo (weather), MeteoAlarm (warnings).
 
 ### Passkey gate (`hgn-gate`)
 
@@ -243,6 +255,7 @@ global backstop of 400, so one attacker cannot lock every editor out by burning 
 app/main.py        FastAPI: /api/state, event CRUD, PIN auth, uploads, /files/<random>
 app/schema.py      category whitelist + timezone validation/labels, shared with selfcheck
 app/db.py          SQLite schema (events / attachments / meta)
+app/live.py        background pollers: Renfe delays, Open-Meteo, MeteoAlarm
 app/seed.py        fictional demo itinerary; app/seed_local.py wins when present
 app/static/app.js  anchor logic, rendering, polling, editing UI
 app/static/app.css dark, large-type styling

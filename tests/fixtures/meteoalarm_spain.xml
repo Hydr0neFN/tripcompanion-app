@@ -1,0 +1,316 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:cap="urn:oasis:names:tc:emergency:cap:1.2">
+  <link rel="hub" href="https://pubsubhubbub.appspot.com/"/>
+  <link type="application/atom+xml" rel="self" href="https://feeds.meteoalarm.org/feeds/meteoalarm-legacy-atom-spain"/>
+  <link type="text/html" rel="alternate" href="https://meteoalarm.org"/>
+  <rights>Copyright © 2026 MeteoAlarm.Org. Licensed under terms equivalent to CC BY 4.0, with additional requirements for redistributing outlined in our Terms and Conditions.</rights>
+  <generator>MeteoAlarm Producer Server</generator>
+  <logo>https://feeds.meteoalarm.org/images/logo.svg</logo>
+  <author>
+    <name>meteoalarm.org</name>
+    <uri>https://meteoalarm.org</uri>
+  </author>
+  <id>tag:meteoalarm.org,2021-02-19:ES</id>
+  <title>MeteoAlarm - Alerting Europe for Extreme Weather</title>
+  <updated>2026-12-17T15:05:09.352648Z</updated>
+    <entry>
+    <cap:geocode>
+      <valueName>EMMA_ID</valueName>
+      <value>ES847</value>
+    </cap:geocode>
+    <link title="Costa - Oeste de A Coruña" href="https://meteoalarm.org?geocode=EMMA_ID:ES847" hreflang="en"/>
+    <cap:areaDesc>Costa - Oeste de A Coruña</cap:areaDesc>
+    <cap:event>Severe coastalevent warning</cap:event>
+    <cap:sent>2026-12-17T10:30:10+00:00</cap:sent>
+    <cap:expires>2026-12-18T22:59:59+00:00</cap:expires>
+    <cap:effective>2026-12-17T10:27:41+00:00</cap:effective>
+    <cap:onset>2026-12-18T05:00:00+00:00</cap:onset>
+    <cap:certainty>Likely</cap:certainty>
+    <cap:severity>Severe</cap:severity>
+    <cap:urgency>Future</cap:urgency>
+    <cap:scope>Public</cap:scope>
+    <cap:message_type>Alert</cap:message_type>
+    <cap:status>Actual</cap:status>
+    <cap:identifier>2.49.0.0.724.0.ES.261217103010.711502COCO182303410</cap:identifier>
+    <link type="application/cap+xml" href="https://feeds.meteoalarm.org/api/v1/warnings/feeds-spain/1e097136-6e64-4848-8219-03c1d4eb5ceb"/>
+    <link title="Spain" rel="related" href="https://meteoalarm.org?region=ES" hreflang="en"/>
+    <author>
+      <name>meteoalarm.org</name>
+      <uri>https://meteoalarm.org</uri>
+    </author>
+    <published>2026-12-17T10:30:10Z</published>
+    <id>https://feeds.meteoalarm.org/api/v1/warnings/feeds-spain/1e097136-6e64-4848-8219-03c1d4eb5ceb?index_info=1&amp;index_area=0&amp;index_geocode=0</id>
+    <title>Orange Coastalevent Warning issued for Spain - Costa - Oeste de A Coruña</title>
+    <updated>2026-12-17T10:30:10Z</updated>
+  </entry>
+  <entry>
+    <cap:geocode>
+      <valueName>EMMA_ID</valueName>
+      <value>ES847</value>
+    </cap:geocode>
+    <link title="Costa - Oeste de A Coruña" href="https://meteoalarm.org?geocode=EMMA_ID:ES847" hreflang="en"/>
+    <cap:areaDesc>Costa - Oeste de A Coruña</cap:areaDesc>
+    <cap:event>Moderate coastalevent warning</cap:event>
+    <cap:sent>2026-12-17T10:30:10+00:00</cap:sent>
+    <cap:expires>2026-12-18T04:59:59+00:00</cap:expires>
+    <cap:effective>2026-12-17T10:27:41+00:00</cap:effective>
+    <cap:onset>2026-12-17T13:00:00+00:00</cap:onset>
+    <cap:certainty>Likely</cap:certainty>
+    <cap:severity>Moderate</cap:severity>
+    <cap:urgency>Future</cap:urgency>
+    <cap:scope>Public</cap:scope>
+    <cap:message_type>Update</cap:message_type>
+    <cap:status>Actual</cap:status>
+    <cap:identifier>2.49.0.0.724.0.ES.261217103010.711502COCO180503410</cap:identifier>
+    <link type="application/cap+xml" href="https://feeds.meteoalarm.org/api/v1/warnings/feeds-spain/a207d62b-3715-4938-9634-018988bd59e5"/>
+    <link title="Spain" rel="related" href="https://meteoalarm.org?region=ES" hreflang="en"/>
+    <author>
+      <name>meteoalarm.org</name>
+      <uri>https://meteoalarm.org</uri>
+    </author>
+    <published>2026-12-17T10:30:10Z</published>
+    <id>https://feeds.meteoalarm.org/api/v1/warnings/feeds-spain/a207d62b-3715-4938-9634-018988bd59e5?index_info=1&amp;index_area=0&amp;index_geocode=0</id>
+    <title>Yellow Coastalevent Warning issued for Spain - Costa - Oeste de A Coruña</title>
+    <updated>2026-12-17T10:30:10Z</updated>
+  </entry>
+  <entry>
+    <cap:geocode>
+      <valueName>EMMA_ID</valueName>
+      <value>ES218</value>
+    </cap:geocode>
+    <link title="Sierra de Madrid" href="https://meteoalarm.org?geocode=EMMA_ID:ES218" hreflang="en"/>
+    <cap:areaDesc>Sierra de Madrid</cap:areaDesc>
+    <cap:event>Moderate snow warning</cap:event>
+    <cap:sent>2026-12-17T09:58:09+00:00</cap:sent>
+    <cap:expires>2026-12-18T06:59:59+00:00</cap:expires>
+    <cap:effective>2026-12-17T09:56:17+00:00</cap:effective>
+    <cap:onset>2026-12-17T23:00:00+00:00</cap:onset>
+    <cap:certainty>Likely</cap:certainty>
+    <cap:severity>Moderate</cap:severity>
+    <cap:urgency>Future</cap:urgency>
+    <cap:scope>Public</cap:scope>
+    <cap:message_type>Update</cap:message_type>
+    <cap:status>Actual</cap:status>
+    <cap:identifier>2.49.0.0.724.0.ES.261217095809.722801NENV180701489</cap:identifier>
+    <link type="application/cap+xml" href="https://feeds.meteoalarm.org/api/v1/warnings/feeds-spain/5549201c-e795-494a-a7ea-43a3a61ac93e"/>
+    <link title="Spain" rel="related" href="https://meteoalarm.org?region=ES" hreflang="en"/>
+    <author>
+      <name>meteoalarm.org</name>
+      <uri>https://meteoalarm.org</uri>
+    </author>
+    <published>2026-12-17T09:58:09Z</published>
+    <id>https://feeds.meteoalarm.org/api/v1/warnings/feeds-spain/5549201c-e795-494a-a7ea-43a3a61ac93e?index_info=1&amp;index_area=0&amp;index_geocode=0</id>
+    <title>Yellow Snow-ice Warning issued for Spain - Sierra de Madrid</title>
+    <updated>2026-12-17T09:58:09Z</updated>
+  </entry>
+  <entry>
+    <cap:geocode>
+      <valueName>EMMA_ID</valueName>
+      <value>ES180</value>
+    </cap:geocode>
+    <link title="Prelitoral de Barcelona" href="https://meteoalarm.org?geocode=EMMA_ID:ES180" hreflang="en"/>
+    <cap:areaDesc>Prelitoral de Barcelona</cap:areaDesc>
+    <cap:event>Moderate rain warning</cap:event>
+    <cap:sent>2026-12-17T07:20:09+00:00</cap:sent>
+    <cap:expires>2026-12-17T18:59:59+00:00</cap:expires>
+    <cap:effective>2026-12-17T07:17:32+00:00</cap:effective>
+    <cap:onset>2026-12-17T11:00:00+00:00</cap:onset>
+    <cap:certainty>Likely</cap:certainty>
+    <cap:severity>Moderate</cap:severity>
+    <cap:urgency>Future</cap:urgency>
+    <cap:scope>Public</cap:scope>
+    <cap:message_type>Alert</cap:message_type>
+    <cap:status>Actual</cap:status>
+    <cap:identifier>2.49.0.0.724.0.ES.261217072009.690803PRP1171992009</cap:identifier>
+    <link type="application/cap+xml" href="https://feeds.meteoalarm.org/api/v1/warnings/feeds-spain/b8e9e545-6f9c-4c03-97ee-660723d089ba"/>
+    <link title="Spain" rel="related" href="https://meteoalarm.org?region=ES" hreflang="en"/>
+    <author>
+      <name>meteoalarm.org</name>
+      <uri>https://meteoalarm.org</uri>
+    </author>
+    <published>2026-12-17T07:20:09Z</published>
+    <id>https://feeds.meteoalarm.org/api/v1/warnings/feeds-spain/b8e9e545-6f9c-4c03-97ee-660723d089ba?index_info=1&amp;index_area=0&amp;index_geocode=0</id>
+    <title>Yellow Rain Warning issued for Spain - Prelitoral de Barcelona</title>
+    <updated>2026-12-17T07:20:09Z</updated>
+  </entry>
+  <entry>
+    <cap:geocode>
+      <valueName>EMMA_ID</valueName>
+      <value>ES181</value>
+    </cap:geocode>
+    <link title="Litoral de Barcelona" href="https://meteoalarm.org?geocode=EMMA_ID:ES181" hreflang="en"/>
+    <cap:areaDesc>Litoral de Barcelona</cap:areaDesc>
+    <cap:event>Moderate rain warning</cap:event>
+    <cap:sent>2026-12-17T07:20:09+00:00</cap:sent>
+    <cap:expires>2026-12-17T18:59:59+00:00</cap:expires>
+    <cap:effective>2026-12-17T07:17:32+00:00</cap:effective>
+    <cap:onset>2026-12-17T11:00:00+00:00</cap:onset>
+    <cap:certainty>Likely</cap:certainty>
+    <cap:severity>Moderate</cap:severity>
+    <cap:urgency>Future</cap:urgency>
+    <cap:scope>Public</cap:scope>
+    <cap:message_type>Update</cap:message_type>
+    <cap:status>Actual</cap:status>
+    <cap:identifier>2.49.0.0.724.0.ES.261217072009.690804PRP1171992009</cap:identifier>
+    <link type="application/cap+xml" href="https://feeds.meteoalarm.org/api/v1/warnings/feeds-spain/13582ae8-837e-4ec2-93f2-19be22035e16"/>
+    <link title="Spain" rel="related" href="https://meteoalarm.org?region=ES" hreflang="en"/>
+    <author>
+      <name>meteoalarm.org</name>
+      <uri>https://meteoalarm.org</uri>
+    </author>
+    <published>2026-12-17T07:20:09Z</published>
+    <id>https://feeds.meteoalarm.org/api/v1/warnings/feeds-spain/13582ae8-837e-4ec2-93f2-19be22035e16?index_info=1&amp;index_area=0&amp;index_geocode=0</id>
+    <title>Yellow Rain Warning issued for Spain - Litoral de Barcelona</title>
+    <updated>2026-12-17T07:20:09Z</updated>
+  </entry>
+  <entry>
+    <cap:geocode>
+      <valueName>EMMA_ID</valueName>
+      <value>ES087</value>
+    </cap:geocode>
+    <link title="Litoral de Huelva" href="https://meteoalarm.org?geocode=EMMA_ID:ES087" hreflang="en"/>
+    <cap:areaDesc>Litoral de Huelva</cap:areaDesc>
+    <cap:event>Moderate rain warning</cap:event>
+    <cap:sent>2026-12-16T21:58:08+00:00</cap:sent>
+    <cap:expires>2026-12-17T00:59:59+00:00</cap:expires>
+    <cap:effective>2026-12-16T21:56:34+00:00</cap:effective>
+    <cap:onset>2026-12-17T00:00:00+00:00</cap:onset>
+    <cap:certainty>Likely</cap:certainty>
+    <cap:severity>Moderate</cap:severity>
+    <cap:urgency>Future</cap:urgency>
+    <cap:scope>Public</cap:scope>
+    <cap:message_type>Alert</cap:message_type>
+    <cap:status>Actual</cap:status>
+    <cap:identifier>2.49.0.0.724.0.ES.261216215808.612103PRP1170158288</cap:identifier>
+    <link type="application/cap+xml" href="https://feeds.meteoalarm.org/api/v1/warnings/feeds-spain/ff7aef82-16af-48ee-b983-17d34420d104"/>
+    <link title="Spain" rel="related" href="https://meteoalarm.org?region=ES" hreflang="en"/>
+    <author>
+      <name>meteoalarm.org</name>
+      <uri>https://meteoalarm.org</uri>
+    </author>
+    <published>2026-12-16T21:58:08Z</published>
+    <id>https://feeds.meteoalarm.org/api/v1/warnings/feeds-spain/ff7aef82-16af-48ee-b983-17d34420d104?index_info=1&amp;index_area=0&amp;index_geocode=0</id>
+    <title>Yellow Rain Warning issued for Spain - Litoral de Huelva</title>
+    <updated>2026-12-16T21:58:08Z</updated>
+  </entry>
+  <entry>
+    <cap:geocode>
+      <valueName>EMMA_ID</valueName>
+      <value>ES087</value>
+    </cap:geocode>
+    <link title="Litoral de Huelva" href="https://meteoalarm.org?geocode=EMMA_ID:ES087" hreflang="en"/>
+    <cap:areaDesc>Litoral de Huelva</cap:areaDesc>
+    <cap:event>Severe rain warning</cap:event>
+    <cap:sent>2026-12-16T21:58:08+00:00</cap:sent>
+    <cap:expires>2026-12-16T23:59:59+00:00</cap:expires>
+    <cap:effective>2026-12-16T21:56:34+00:00</cap:effective>
+    <cap:onset>2026-12-16T21:00:00+00:00</cap:onset>
+    <cap:certainty>Observed</cap:certainty>
+    <cap:severity>Severe</cap:severity>
+    <cap:urgency>Immediate</cap:urgency>
+    <cap:scope>Public</cap:scope>
+    <cap:message_type>Update</cap:message_type>
+    <cap:status>Actual</cap:status>
+    <cap:identifier>2.49.0.0.724.0.ES.261216215808.612103PRP1170058288</cap:identifier>
+    <link type="application/cap+xml" href="https://feeds.meteoalarm.org/api/v1/warnings/feeds-spain/ae726741-3096-4e28-aea0-afe9616b27ab"/>
+    <link title="Spain" rel="related" href="https://meteoalarm.org?region=ES" hreflang="en"/>
+    <author>
+      <name>meteoalarm.org</name>
+      <uri>https://meteoalarm.org</uri>
+    </author>
+    <published>2026-12-16T21:58:08Z</published>
+    <id>https://feeds.meteoalarm.org/api/v1/warnings/feeds-spain/ae726741-3096-4e28-aea0-afe9616b27ab?index_info=1&amp;index_area=0&amp;index_geocode=0</id>
+    <title>Orange Rain Warning issued for Spain - Litoral de Huelva</title>
+    <updated>2026-12-16T21:58:08Z</updated>
+  </entry>
+  <entry>
+    <cap:geocode>
+      <valueName>EMMA_ID</valueName>
+      <value>ES107</value>
+    </cap:geocode>
+    <link title="Ribera del Ebro de Zaragoza" href="https://meteoalarm.org?geocode=EMMA_ID:ES107" hreflang="en"/>
+    <cap:areaDesc>Ribera del Ebro de Zaragoza</cap:areaDesc>
+    <cap:event>Moderate fog warning</cap:event>
+    <cap:sent>2026-12-16T16:04:08+00:00</cap:sent>
+    <cap:expires>2026-12-17T07:59:59+00:00</cap:expires>
+    <cap:effective>2026-12-16T16:01:44+00:00</cap:effective>
+    <cap:onset>2026-12-16T20:00:00+00:00</cap:onset>
+    <cap:certainty>Likely</cap:certainty>
+    <cap:severity>Moderate</cap:severity>
+    <cap:urgency>Future</cap:urgency>
+    <cap:scope>Public</cap:scope>
+    <cap:message_type>Update</cap:message_type>
+    <cap:status>Actual</cap:status>
+    <cap:identifier>2.49.0.0.724.0.ES.261216160408.625003NINI170837048</cap:identifier>
+    <link type="application/cap+xml" href="https://feeds.meteoalarm.org/api/v1/warnings/feeds-spain/1b5b69f1-370e-4345-a154-f4b9ca7d7574"/>
+    <link title="Spain" rel="related" href="https://meteoalarm.org?region=ES" hreflang="en"/>
+    <author>
+      <name>meteoalarm.org</name>
+      <uri>https://meteoalarm.org</uri>
+    </author>
+    <published>2026-12-16T16:04:08Z</published>
+    <id>https://feeds.meteoalarm.org/api/v1/warnings/feeds-spain/1b5b69f1-370e-4345-a154-f4b9ca7d7574?index_info=1&amp;index_area=0&amp;index_geocode=0</id>
+    <title>Yellow Fog Warning issued for Spain - Ribera del Ebro de Zaragoza</title>
+    <updated>2026-12-16T16:04:08Z</updated>
+  </entry>
+  <entry>
+    <cap:geocode>
+      <valueName>EMMA_ID</valueName>
+      <value>ES107</value>
+    </cap:geocode>
+    <link title="Ribera del Ebro de Zaragoza" href="https://meteoalarm.org?geocode=EMMA_ID:ES107" hreflang="en"/>
+    <cap:areaDesc>Ribera del Ebro de Zaragoza</cap:areaDesc>
+    <cap:event>Moderate fog warning</cap:event>
+    <cap:sent>2026-12-16T09:42:09+00:00</cap:sent>
+    <cap:expires>2026-12-16T10:59:59+00:00</cap:expires>
+    <cap:effective>2026-12-16T09:38:29+00:00</cap:effective>
+    <cap:onset>2026-12-16T09:00:00+00:00</cap:onset>
+    <cap:certainty>Likely</cap:certainty>
+    <cap:severity>Moderate</cap:severity>
+    <cap:urgency>Immediate</cap:urgency>
+    <cap:scope>Public</cap:scope>
+    <cap:message_type>Update</cap:message_type>
+    <cap:status>Actual</cap:status>
+    <cap:identifier>2.49.0.0.724.0.ES.261216094209.625003NINI161114129</cap:identifier>
+    <link type="application/cap+xml" href="https://feeds.meteoalarm.org/api/v1/warnings/feeds-spain/a9025fbb-07a7-4111-8f1b-7498e76b9f30"/>
+    <link title="Spain" rel="related" href="https://meteoalarm.org?region=ES" hreflang="en"/>
+    <author>
+      <name>meteoalarm.org</name>
+      <uri>https://meteoalarm.org</uri>
+    </author>
+    <published>2026-12-16T09:42:09Z</published>
+    <id>https://feeds.meteoalarm.org/api/v1/warnings/feeds-spain/a9025fbb-07a7-4111-8f1b-7498e76b9f30?index_info=1&amp;index_area=0&amp;index_geocode=0</id>
+    <title>Yellow Fog Warning issued for Spain - Ribera del Ebro de Zaragoza</title>
+    <updated>2026-12-16T09:42:09Z</updated>
+  </entry>
+  <entry>
+    <cap:geocode>
+      <valueName>EMMA_ID</valueName>
+      <value>ES847</value>
+    </cap:geocode>
+    <link title="Costa - Oeste de A Coruña" href="https://meteoalarm.org?geocode=EMMA_ID:ES847" hreflang="en"/>
+    <cap:areaDesc>Costa - Oeste de A Coruña</cap:areaDesc>
+    <cap:event>Moderate coastalevent warning</cap:event>
+    <cap:sent>2026-12-15T09:26:08+00:00</cap:sent>
+    <cap:expires>2026-12-16T07:59:59+00:00</cap:expires>
+    <cap:effective>2026-12-15T09:22:51+00:00</cap:effective>
+    <cap:onset>2026-12-16T03:00:00+00:00</cap:onset>
+    <cap:certainty>Likely</cap:certainty>
+    <cap:severity>Moderate</cap:severity>
+    <cap:urgency>Future</cap:urgency>
+    <cap:scope>Public</cap:scope>
+    <cap:message_type>Alert</cap:message_type>
+    <cap:status>Actual</cap:status>
+    <cap:identifier>2.49.0.0.724.0.ES.261215092608.711502COCO160826768</cap:identifier>
+    <link type="application/cap+xml" href="https://feeds.meteoalarm.org/api/v1/warnings/feeds-spain/9440969b-9de4-4c22-8200-9c22e4a8fd2b"/>
+    <link title="Spain" rel="related" href="https://meteoalarm.org?region=ES" hreflang="en"/>
+    <author>
+      <name>meteoalarm.org</name>
+      <uri>https://meteoalarm.org</uri>
+    </author>
+    <published>2026-12-15T09:26:08Z</published>
+    <id>https://feeds.meteoalarm.org/api/v1/warnings/feeds-spain/9440969b-9de4-4c22-8200-9c22e4a8fd2b?index_info=1&amp;index_area=0&amp;index_geocode=0</id>
+    <title>Yellow Coastalevent Warning issued for Spain - Costa - Oeste de A Coruña</title>
+    <updated>2026-12-15T09:26:08Z</updated>
+  </entry>
+</feed>

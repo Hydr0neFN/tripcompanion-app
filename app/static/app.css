@@ -520,3 +520,40 @@ textarea{min-height:5rem;resize:vertical}
   *,*::before,*::after{animation-duration:.001ms!important;transition-duration:.001ms!important}
   html{scroll-behavior:auto}
 }
+
+/* ------------------------------------------------------------------ 即時資料
+   火車誤點、天氣、氣象警報。顏色不是唯一的訊息：每個標籤都有文字（準點／晚／早）。 */
+.live{grid-column:1 / -1;grid-row:3;margin-top:.5rem;min-width:0}
+.live-line{display:flex;flex-wrap:wrap;align-items:center;gap:.2rem .6rem}
+.live-badge{font-size:.95rem;font-weight:800;line-height:1.3;padding:.1rem .65rem;border-radius:999px;
+  border:1px solid currentColor;white-space:nowrap}
+.live-badge.ontime{color:var(--hotel);background:rgba(63,211,154,.12)}
+.live-badge.late{color:var(--warn-fg);background:var(--warn-bg);border-color:var(--warn-line)}
+.live-badge.early{color:var(--accent);background:rgba(77,163,255,.12)}
+.live-upd{font-size:.82rem;color:var(--dim2)}
+.live-credit{margin-top:.15rem;font-size:.72rem;color:var(--dim2)}
+.live-hint{margin-top:.35rem;font-size:.9rem;line-height:1.45;color:var(--warn-fg)}
+.ov-chips .live-badge{font-size:.82rem;padding:.02rem .5rem}
+.ov-chips .live-upd{font-size:.75rem}
+.day-wx{flex:none;margin-left:.1rem;color:var(--dim);font-size:min(.8rem,15px);font-weight:600;letter-spacing:0}
+.ov-day-w{flex:none;margin-left:auto;font-size:.82rem;font-weight:600;color:var(--dim)}
+.day-wx.stale,.ov-day-w.stale{opacity:.5}
+.ov-day{flex-wrap:wrap}
+.ov-credit{margin:1rem 0 .4rem;text-align:center;font-size:.75rem;color:var(--dim2)}
+
+/* 氣象警報：頁首下面一條細橫幅，單行、超出用刪節號，不讓頁首長高 */
+.topbar{flex-wrap:wrap}
+.alertbar{order:3;flex:1 0 calc(100% + 2 * var(--pad));min-width:0;min-height:36px;margin:calc(8px - min(.75rem,12px)) calc(-1 * var(--pad)) calc(-1 * min(.7rem,10px));
+  padding:.3rem calc(var(--pad) + 28px) .3rem var(--pad);border:0;border-top:1px solid var(--line);text-align:left;font-size:.9rem;font-weight:700;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.alertbar.yellow{background:#4a3d0a;color:#ffe27a}
+.alertbar.orange{background:#552a0c;color:#ffb066}
+.alertbar.red{background:#611616;color:#ffb0b0}
+.wa-item{margin:0 0 .8rem;padding:.6rem .8rem;border-radius:10px;border-left:6px solid var(--dim2);background:var(--card2)}
+.wa-item.yellow{border-left-color:#ffd24d}
+.wa-item.orange{border-left-color:#ff8a3d}
+.wa-item.red{border-left-color:#ff5a5a}
+.wa-head{font-weight:800}
+.wa-title{margin-top:.15rem;overflow-wrap:anywhere}
+.wa-time{margin-top:.25rem;font-size:.9rem;color:var(--dim)}
+.wa-credit{margin-top:.6rem;font-size:.78rem;color:var(--dim2)}

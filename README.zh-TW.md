@@ -90,6 +90,18 @@ TRIPCOMPANION_PIN=1234 .venv/bin/python -m uvicorn app.main:app --host 127.0.0.1
 | `TRIPCOMPANION_TZ` | `Europe/Madrid` | 旅程時區；整條時間軸都釘在它上面。任何 IANA 時區都行 —— 編輯器的時區清單由這個時區加上資料裡已經用到的時區組成，頁首時鐘的標籤也照它產生。 |
 | `TRIPCOMPANION_GATE_KEY_FILE` | **未設定（功能關閉）** | 存放 hex HMAC-SHA256 金鑰的檔案路徑（讀第一行、去掉前後空白），用來驗證 `hgn-gate` 送來的 `X-HGN-Gate` 標頭。 |
 | `TRIPCOMPANION_GATE_KEY` | **未設定（功能關閉）** | 直接寫 hex HMAC 金鑰（`TRIPCOMPANION_GATE_KEY_FILE` 沒設或是空的時候才用）。 |
+| `TC_LIVE` | `1` | `0` 關閉所有背景查詢（Renfe 誤點、天氣、警報）。測試與 `selfcheck.py` 都用 `0`。 |
+| `TC_WEATHER_PLACES` | `data/weather_places.json` | 本機檔，列出每天所在地點（見「即時資料」）。檔案不存在就不顯示天氣。 |
+
+### 即時資料
+
+`TC_LIVE=1` 時，一個背景執行緒會查詢公開資料，並在 `/api/state` 加上 `live` 欄位。
+
+- **火車誤點**：服務編號像 Renfe 車次（`AVE 02151`、`Avant 08292`）的事件，會用 5 位數車次加當地出發日期，對應到 Renfe GTFS-RT。進入發車前 2 小時到抵達後 30 分鐘時每 60 秒查一次，其他時間每 5 分鐘一次。10 分鐘沒更新就隱藏。
+- **天氣**：Open-Meteo，每小時一次。**警報**：MeteoAlarm，每 30 分鐘一次，只看今天和明天，黃色以上。兩者都讀 `weather_places.json`（不放進 git）：`{"YYYY-MM-DD": {"name": "...", "lat": 0.0, "lon": 0.0, "meteoalarm": "地區文字"}}`，範例見 `weather_places.example.json`。
+- 網路錯誤時保留上次的值，不顯示錯誤。只用標準函式庫。
+
+資料來源：Renfe（誤點）、Open-Meteo（天氣）、MeteoAlarm（警報）。
 
 ### Passkey 閘道（`hgn-gate`）
 
@@ -155,6 +167,7 @@ session cookie 是 `<expiry>.<HMAC>`，用隨機的 `data/session.key` 混 PIN �
 app/main.py        FastAPI: /api/state, event CRUD, PIN auth, uploads, /files/<random>
 app/schema.py      category whitelist + timezone validation/labels, shared with selfcheck
 app/db.py          SQLite schema (events / attachments / meta)
+app/live.py        background pollers: Renfe delays, Open-Meteo, MeteoAlarm
 app/seed.py        fictional demo itinerary; app/seed_local.py wins when present
 app/static/app.js  anchor logic, rendering, polling, editing UI
 app/static/app.css dark, large-type styling
