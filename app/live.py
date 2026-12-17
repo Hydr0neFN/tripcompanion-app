@@ -28,7 +28,8 @@ from . import db
 
 log = logging.getLogger("tripcompanion.live")
 
-RENFE_URL = "https://gtfsrt.renfe.com/trip_updates_LD.json"
+# The Renfe host drops connections from some regions; TC_RENFE_URL points the poller at a relay that serves the same JSON.
+RENFE_URL = os.environ.get("TC_RENFE_URL") or "https://gtfsrt.renfe.com/trip_updates_LD.json"
 OPENMETEO_URL = "https://api.open-meteo.com/v1/forecast"
 METEOALARM_URL = "https://feeds.meteoalarm.org/feeds/meteoalarm-legacy-atom-spain"
 
