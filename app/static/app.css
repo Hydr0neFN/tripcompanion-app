@@ -378,12 +378,36 @@ textarea{min-height:5rem;resize:vertical}
 .drv-name{font-size:2.1rem;font-weight:800;line-height:1.2;overflow-wrap:anywhere}
 .drv-addr{margin-top:1rem;font-size:1.9rem;font-weight:700;line-height:1.3;overflow-wrap:anywhere}
 .drv-say{margin-top:1.4rem;padding-top:1rem;border-top:3px solid #fff;font-size:1.7rem;font-weight:800;line-height:1.3}
-/* 西文：上面一行小字講是哪一項，中間店名地址，下面每句西班牙文大字、中文意思小字 */
+/* 西文：上一項／下一項、一行小字講是哪一項、現在的店名地址、下一站（小一號）、可收合的句子段落；
+   點一句 → .es-root.showing 只顯示那一句的大字 */
 .es-meta{margin-bottom:.9rem;font-size:.9rem;font-weight:600;line-height:1.35;color:#c9d4e6;overflow-wrap:anywhere}
-.es-item{margin-top:1.3rem;padding-top:1rem;border-top:2px solid #fff}
+.es-label{margin:.9rem 0 .2rem;font-size:.85rem;font-weight:700;color:#9fb0cc;overflow-wrap:anywhere}
+.es-nbtns{display:flex;gap:.5rem;margin:0 0 .8rem}
+.es-nbtns .es-navbtn{flex:1;min-width:0}
+.es-navbtn{min-height:48px;padding:.4rem .6rem;border-radius:10px;border:1px solid #fff;background:#000;
+  color:#fff;font-size:1rem;font-weight:700}
+.es-navbtn:disabled{opacity:.35}
+.es-next{margin-top:1.1rem;padding-top:.2rem;border-top:2px solid #444}
+.es-nname{font-size:1.4rem;font-weight:800;line-height:1.25;overflow-wrap:anywhere}
+.es-naddr{margin:.4rem 0 .8rem;font-size:1.25rem;font-weight:700;line-height:1.3;overflow-wrap:anywhere}
+.es-sec{margin-top:1rem}
+.es-sec summary{display:flex;align-items:center;gap:.5rem;min-height:48px;padding-top:.3rem;border-top:2px solid #fff;
+  font-size:1.25rem;font-weight:800;line-height:1.3;color:#fff;cursor:pointer;list-style:none}
+.es-sec summary::-webkit-details-marker{display:none}
+.es-sec summary::before{content:"\25B8";flex:none}
+.es-sec[open] summary::before{content:"\25BE"}
+.es-note{margin:.2rem 0 .3rem;font-size:.9rem;font-weight:600;line-height:1.35;color:#c9d4e6}
+.es-item{margin-top:.9rem;padding:.7rem 0 .2rem;border-top:1px solid #444}
 .es-line{font-size:1.7rem;font-weight:800;line-height:1.3;overflow-wrap:anywhere}
 .es-zh{margin-top:.35rem;font-size:1.05rem;font-weight:600;line-height:1.35;color:#c9d4e6}
-.drv-name + .es-item,.drv-addr + .es-item{margin-top:1.4rem}
+.es-view{display:none;min-height:70vh;padding-top:.5rem}
+.es-root.showing .es-list{display:none}
+.es-root.showing .es-view{display:block}
+.es-back{min-height:48px;padding:.4rem 1.2rem;border-radius:10px;border:1px solid #fff;background:#000;color:#fff;
+  font-size:1.1rem;font-weight:700}
+.es-big{margin-top:1.6rem;font-size:2.4rem;font-weight:800;line-height:1.25;overflow-wrap:anywhere}
+.es-bigzh{margin-top:.8rem;font-size:1.05rem;font-weight:600;line-height:1.4;color:#c9d4e6}
+.es-card{display:inline-block;min-height:44px;margin-top:.7rem}
 .modal-body > .drv-open:first-child{position:sticky;z-index:1;margin:0 0 .3rem;font-size:1rem;
   background:var(--bg2);box-shadow:0 .3rem 0 var(--bg2)}
 

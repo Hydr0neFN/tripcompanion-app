@@ -630,6 +630,12 @@
       body.appendChild(r);
       if (e.category === "hotel") body.appendChild(driverBtn(e));
     }
+    if (ES_CATS.indexOf(e.category) >= 0) {
+      var eb2 = el("button", "mini es-card", "西文");
+      eb2.type = "button";
+      eb2.addEventListener("click", function (ev) { ev.stopPropagation(); openSpanish(e); });
+      body.appendChild(eb2);
+    }
     if (e.code) {
       var rc = el("div", "row");
       rc.appendChild(el("div", "row-label", "訂位／訂單代號"));
@@ -667,6 +673,7 @@
     return card;
   }
 
+  var ES_CATS = ["transport", "sight", "meal", "hotel"];   // 這幾類的卡片有「西文」按鈕
   function adminRow(e, nb) {
     var row = el("div", "admin-row");
     var edit = el("button", "mini", "✏ 編輯");
@@ -1200,6 +1207,7 @@
   function tickClock() {
     if (!state.fetchedAt) return;
     if (overviewOpen) updateOverview();
+    refreshSpanish();
     updateQuick();
   }
   /* 現在的牆上時間 "MM/DD HH:MM" 和它的時區名稱。總覽的「現在」線用。 */
@@ -1359,6 +1367,7 @@
   // ------------------------------------------------------------------ 編輯
   function openModal(title) {
     overviewOpen = false;
+    esShown = null;
     $modal.classList.remove("overview", "driver");
     $modalTitle.textContent = title;
     $modalBody.textContent = "";
@@ -1370,6 +1379,7 @@
   }
   function closeModal() {
     overviewOpen = false;
+    esShown = null;
     $modal.classList.remove("overview", "driver");
     $modal.hidden = true;
     document.documentElement.style.overflow = "";
@@ -1417,65 +1427,370 @@
     return state.events[focusInfo(state.events, nowTs()).idx] || null;
   }
 
-  /* 給當地人看的西班牙文句子，依「現在這一項」的分類挑一組。全部寫死在這裡，沒網路也能用。
-     prep 同時是沒有對應分類時的備用組；help 永遠接在最後。 */
-  var PHRASES = {
-    transport: [
-      ["¿De qué andén sale este tren?", "這班車從哪個月台開？"],
-      ["¿Este autobús va al aeropuerto?", "這班公車有到機場嗎？"],
-      ["¿Dónde está la salida?", "出口在哪裡？"]
-    ],
-    sight: [
-      ["Cuatro entradas, por favor.", "麻煩四張票。"],
-      ["¿Dónde está la entrada?", "入口在哪裡？"],
-      ["¿Dónde están los baños?", "廁所在哪裡？"]
-    ],
-    meal: [
-      ["Una mesa para cuatro, por favor.", "麻煩四位。"],
-      ["¿Qué nos recomienda?", "有什麼推薦的嗎？"],
-      ["La cuenta, por favor.", "麻煩結帳。"]
-    ],
-    hotel: [
-      ["Hola, tenemos una reserva.", "你好，我們有訂房。"],
-      ["¿Podemos dejar las maletas aquí?", "行李可以先寄放在這裡嗎？"],
-      ["Por favor, lléveme a esta dirección.", "請載我到這個地址。"]
-    ],
-    prep: [
-      ["¿Dónde está la farmacia más cercana?", "最近的藥局在哪裡？"],
-      ["¿Habla inglés?", "你會說英文嗎？"]
-    ],
-    help: [
-      ["Ayuda, por favor.", "請幫幫我。"]
-    ]
-  };
+  /* 西班牙文句子庫：給當地人看的，全部寫死在這裡，沒網路也能用。
+     每段 {id, title, note?, items:[[西文, 中文, 時機?], ...]}；時機是 "arrive"（剛到）| "during"（進行中）| "leave"（要走了），沒寫就是不分。
+     句子裡的 {time} 會換成這一項的開始時間。哪些段落先展開由 esSections() 依這一項的地點類型決定。
+     ===== PHRASES DATA BEGIN（內容可直接換，不影響下面的程式） ===== */
+  var PHRASES = [
+    {id: "basic", title: "打招呼、聽不懂", items: [
+      ["Hola, buenos días.", "你好，早安。", "arrive"],
+      ["Gracias. Adiós.", "謝謝，再見。", "leave"],
+      ["Perdón, ¿nos puede ayudar?", "不好意思，可以幫我們一下嗎？"],
+      ["No entiendo. ¿Habla inglés?", "我聽不懂，您會說英文嗎？"],
+      ["Más despacio, por favor.", "請說慢一點。"],
+      ["¿Puede repetirlo, por favor?", "可以再說一次嗎？"],
+      ["¿Me lo puede escribir, por favor?", "可以幫我寫下來嗎？"]
+    ]},
+    {id: "taxi", title: "計程車", items: [
+      ["Hola. A esta dirección, por favor.", "請載我們到這個地址（同時把地址給司機看）。", "arrive"],
+      ["Somos cuatro y llevamos maletas.", "我們四個人，有帶行李。", "arrive"],
+      ["¿Cuánto cuesta, más o menos?", "大概要多少錢？", "arrive"],
+      ["¿Puede poner el taxímetro, por favor?", "麻煩跳表。", "during"],
+      ["¿Puedo pagar con tarjeta?", "可以刷卡嗎？", "leave"],
+      ["Aquí está bien, gracias.", "停這裡就好，謝謝。", "leave"],
+      ["¿Me da el recibo, por favor?", "麻煩給我收據。", "leave"]
+    ]},
+    {id: "train", title: "火車、地鐵、公車", items: [
+      ["¿De qué vía sale este tren?", "這班車從哪個月台開？（看板上寫 Vía，同時給對方看車票）", "arrive"],
+      ["¿Este tren para en esta estación?", "這班車有停這一站嗎？（指著站名給對方看）", "arrive"],
+      ["¿Dónde está la taquilla?", "售票處在哪裡？", "arrive"],
+      ["Cuatro billetes hasta esta estación, por favor.", "麻煩四張票，到這一站（指著站名）。", "arrive"],
+      ["¿El tren va con retraso?", "這班車誤點了嗎？", "during"],
+      ["Hemos perdido el tren. ¿Qué podemos hacer?", "我們沒趕上這班車，該怎麼辦？", "during"],
+      ["¿Dónde está la salida?", "出口在哪裡？", "leave"]
+    ]},
+    {id: "airport", title: "機場", items: [
+      ["¿Dónde está el mostrador de Turkish Airlines?", "土耳其航空的報到櫃台在哪裡？", "arrive"],
+      ["¿Dónde está esta puerta de embarque?", "這個登機門在哪裡？（指著登機證）", "during"],
+      ["¿Dónde está la parada de taxis?", "計程車排班處在哪裡？", "leave"],
+      ["¿Dónde se coge el autobús al centro?", "往市區的公車在哪裡搭？", "leave"],
+      ["Mi maleta no ha salido.", "我的行李沒有出來。", "leave"]
+    ]},
+    {id: "museum", title: "博物館、美術館", items: [
+      ["Tenemos entradas para las {time}.", "我們訂了 {time} 的票。", "arrive"],
+      ["¿Dónde está el guardarropa?", "寄物處在哪裡？（外套、大包包要寄放）", "arrive"],
+      ["¿Hay audioguía en chino?", "有中文語音導覽嗎？", "arrive"],
+      ["¿Se pueden hacer fotos?", "可以拍照嗎？", "during"],
+      ["¿Dónde están los baños?", "廁所在哪裡？", "during"],
+      ["¿A qué hora cierra?", "幾點關門？", "during"],
+      ["¿Dónde está la salida?", "出口在哪裡？", "leave"]
+    ]},
+    {id: "church", title: "教堂", items: [
+      ["Tenemos entradas para las {time}.", "我們訂了 {time} 的票。", "arrive"],
+      ["Cuatro entradas, por favor.", "麻煩四張票。", "arrive"],
+      ["¿Se puede entrar ahora?", "現在可以進去嗎？", "arrive"],
+      ["¿Hay misa ahora?", "現在在做彌撒嗎？", "arrive"],
+      ["¿Se puede subir a la torre?", "可以上塔樓嗎？", "during"],
+      ["¿Dónde está la salida?", "出口在哪裡？", "leave"]
+    ]},
+    {id: "show", title: "表演", items: [
+      ["Tenemos entradas para el pase de las {time}.", "我們訂了 {time} 那一場。", "arrive"],
+      ["¿Dónde nos sentamos?", "我們坐哪裡？", "arrive"],
+      ["¿La bebida está incluida?", "有含飲料嗎？", "arrive"],
+      ["¿Se pueden hacer fotos?", "可以拍照嗎？", "during"],
+      ["¿Dónde está la salida?", "出口在哪裡？", "leave"]
+    ]},
+    {id: "sight", title: "景點、買票", items: [
+      ["Cuatro entradas, por favor.", "麻煩四張票。", "arrive"],
+      ["Ya tenemos las entradas en el móvil.", "票已經在手機裡了。", "arrive"],
+      ["¿Dónde está la entrada?", "入口在哪裡？", "arrive"],
+      ["¿Se pueden hacer fotos?", "可以拍照嗎？", "during"],
+      ["¿Nos puede hacer una foto, por favor?", "可以幫我們拍張照嗎？", "during"],
+      ["¿A qué hora cierra?", "幾點關門？", "during"]
+    ]},
+    {id: "meal", title: "餐廳：點菜、結帳", items: [
+      ["Tenemos una reserva a las {time}, para cuatro.", "我們訂了 {time}，四位。", "arrive"],
+      ["Una mesa para cuatro, por favor.", "麻煩四位。", "arrive"],
+      ["¿Tienen la carta en inglés?", "有英文菜單嗎？", "arrive"],
+      ["¿Tienen menú del día?", "有今日套餐嗎？", "arrive"],
+      ["¿Qué nos recomienda?", "有什麼推薦的嗎？", "during"],
+      ["Agua del grifo, por favor.", "麻煩給我們自來水（不用買瓶裝水）。", "during"],
+      ["No queremos pan, gracias.", "麵包我們不要，謝謝。", "during"],
+      ["¿Esto se cobra aparte?", "這個要另外收錢嗎？", "during"],
+      ["La cuenta, por favor.", "麻煩結帳。", "leave"],
+      ["¿Puedo pagar con tarjeta?", "可以刷卡嗎？", "leave"],
+      ["¿Nos puede llamar un taxi, por favor?", "可以幫我們叫計程車嗎？", "leave"]
+    ]},
+    {id: "market", title: "市場、跳蚤市場", items: [
+      ["¿Cuánto cuesta?", "這個多少錢？", "during"],
+      ["¿Me lo deja un poco más barato?", "可以算便宜一點嗎？（只在跳蚤市場講）", "during"],
+      ["¿Puedo probar?", "可以試吃嗎？", "during"],
+      ["Medio kilo, por favor.", "麻煩半公斤。", "during"],
+      ["¿Puedo pagar con tarjeta?", "可以刷卡嗎？", "leave"]
+    ]},
+    {id: "shop", title: "購物、退稅", items: [
+      ["Solo estoy mirando, gracias.", "我只是看看，謝謝。", "arrive"],
+      ["¿Cuánto cuesta?", "這個多少錢？", "during"],
+      ["¿Tiene una talla más grande / más pequeña?", "有大一號／小一號的嗎？", "during"],
+      ["¿Me lo puedo probar?", "可以試穿嗎？", "during"],
+      ["¿Puedo pagar con tarjeta?", "可以刷卡嗎？", "leave"],
+      ["¿Hacen tax free? Aquí tengo el pasaporte.", "這裡可以辦退稅嗎？護照在這裡。", "leave"],
+      ["Una bolsa, por favor.", "麻煩給我一個袋子。", "leave"]
+    ]},
+    {id: "supermarket", title: "超市", items: [
+      ["¿Dónde está…?", "……在哪裡？（把商品名稱給店員看）", "during"],
+      ["¿A qué hora cierran hoy?", "今天幾點關門？", "during"],
+      ["¿Abren mañana?", "明天有開嗎？（節日前一天先問）", "during"],
+      ["Una bolsa, por favor.", "麻煩給我一個袋子。", "leave"],
+      ["¿Puedo pagar con tarjeta?", "可以刷卡嗎？", "leave"]
+    ]},
+    {id: "hotel", title: "住宿、寄放行李", items: [
+      ["Hola, tenemos una reserva.", "你好，我們有訂房。", "arrive"],
+      ["¿Podemos dejar las maletas aquí, por favor?", "行李可以先寄放在這裡嗎？", "arrive"],
+      ["¿Cuál es la contraseña del wifi?", "Wi-Fi 密碼是多少？", "during"],
+      ["La calefacción no funciona.", "暖氣壞了。", "during"],
+      ["¿A qué hora hay que dejar la habitación?", "幾點要退房？", "during"],
+      ["¿Podemos dejar las maletas hasta la tarde?", "行李可以寄放到下午嗎？", "leave"],
+      ["¿Cuánto cuesta por maleta?", "一件行李多少錢？", "leave"],
+      ["¿Nos puede llamar un taxi, por favor?", "可以幫我們叫計程車嗎？", "leave"]
+    ]},
+    {id: "wc", title: "廁所", note: "公廁很少。習慣上進咖啡館點一杯，再借廁所。", items: [
+      ["¿Dónde está el baño, por favor?", "請問廁所在哪裡？"],
+      ["Un café, por favor. ¿Dónde está el baño?", "麻煩一杯咖啡。請問廁所在哪裡？"]
+    ]},
+    {id: "pharmacy", title: "藥局", items: [
+      ["Necesito algo para el dolor de cabeza.", "我要買頭痛藥。"],
+      ["Necesito algo para la tos.", "我要買咳嗽藥。"],
+      ["Necesito algo para el dolor de garganta.", "我要買喉嚨痛的藥。"],
+      ["Necesito algo para el dolor de estómago.", "我要買胃痛藥。"],
+      ["Necesito algo para la diarrea.", "我要買止瀉藥。"],
+      ["Tengo alergia a este medicamento.", "我對這種藥過敏（把藥名給對方看）。"],
+      ["¿Hay una farmacia de guardia cerca?", "附近有還開著的藥局嗎？"]
+    ]},
+    {id: "help", title: "求助、緊急電話 112", note: "要叫警察、救護車或消防車，打 112。", items: [
+      ["¡Ayuda, por favor!", "請幫幫我們！"],
+      ["Llame a la policía, por favor.", "麻煩幫我們叫警察。"],
+      ["Necesitamos una ambulancia.", "我們需要救護車。"],
+      ["Me han robado el pasaporte.", "我的護照被偷了。"],
+      ["Nos hemos perdido.", "我們迷路了。"]
+    ]}
+  ];
+  /* ===== PHRASES DATA END ===== */
 
-  /* 「西文」：現在這一項的全螢幕大字——店名、地址、幾句該說的西班牙文（下面小字是中文意思）。版型沿用 openDriver。 */
-  function openSpanish() {
-    var e = currentEvent();
+  /* ===== ES LOGIC BEGIN（純函式，test_es.js 會把這一段抽出來單獨測；不要在裡面用到外面的變數） ===== */
+  /* 這一項是哪種地方 → 要先展開哪些段落 id（順序就是排列順序，已去重）。標題＋地點合起來比對，不分大小寫。 */
+  var ES_RE = {
+    airport: /airport|aeropuerto|aeroport|el prat|barajas|機場|航廈|起飛|報到/i,
+    museum: /museo|museu|museum|博物館|美術館|prado|pedrera|casa mil|batll|sant pau|palacio real|王宮/i,
+    church: /catedral|cathedral|教堂|basílica|sagrada|almudena/i,
+    show: /flamenco|tablao|佛朗明哥|表演/i,
+    market: /mercado(?!na)|mercat|市集|市場|encants/i,
+    supermarket: /超市|食材|supermercado/i,
+    shop: /購物|outlet|la roca|採買/i
+  };
+  function esSections(e) {
+    var text = (e.title || "") + " " + (e.location || ""), hit = {}, ids = [];
+    Object.keys(ES_RE).forEach(function (k) { hit[k] = ES_RE[k].test(text); });
+    if (e.category === "transport") ids = hit.airport ? ["airport"] : ["train"];
+    else if (e.category === "meal") ids = hit.market ? ["meal", "market"] : ["meal", "wc"];
+    else if (e.category === "hotel") ids = ["hotel", "taxi"];
+    else {
+      ["airport", "museum", "church", "show", "market", "supermarket", "shop"].forEach(function (k) {
+        if (hit[k]) ids.push(k);
+      });
+      if (!ids.length) ids = e.category === "sight" ? ["sight", "wc"] : ["basic"];
+    }
+    return ids.filter(function (id, i) { return ids.indexOf(id) === i; });
+  }
+  /* 這一項現在是剛到、進行中還是要走了。now = 秒。
+     還沒開始、或開始後 15 分鐘內 → arrive；有結束時間：離結束不到 max(15 分, 全長的 25%) → leave；其餘 during。 */
+  function esPhase(e, now) {
+    if (now < e.start_ts + 900) return "arrive";
+    if (e.end_ts) {
+      var margin = Math.max(900, (e.end_ts - e.start_ts) * 0.25);
+      return now >= e.end_ts - margin ? "leave" : "during";
+    }
+    return "during";
+  }
+  /* ===== ES LOGIC END ===== */
+
+  /* 西班牙當地時間的問候語：用畫面上的時鐘（nowTs，伺服器時間），不用手機的時鐘 */
+  function greeting() {
+    var h = 12;
+    try {
+      h = parseInt(new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Madrid", hour: "2-digit", hour12: false })
+        .format(new Date(nowTs() * 1000)), 10) % 24;
+    } catch (err) { /* 不支援就當白天 */ }
+    if (h < 14) return ["Hola, buenos días.", "你好，早安。"];
+    if (h < 21) return ["Hola, buenas tardes.", "你好，午安。"];
+    return ["Hola, buenas noches.", "你好，晚安。"];
+  }
+
+  function navUrl(e) {
+    return "https://www.google.com/maps/dir/?api=1&destination=" + encodeURIComponent(e.location);
+  }
+  function splitLoc(e) {
+    var i = e.location.indexOf(",");
+    return [i > 0 ? e.location.slice(0, i) : e.location, i > 0 ? e.location.slice(i + 1).trim() : ""];
+  }
+  /* 下一站：時間軸上這一項之後、第一個有地點而且地點跟這一項不同的 */
+  function nextStop(e) {
+    var i = state.events.indexOf(e);
+    for (var k = i + 1; k < state.events.length; k++) {
+      var n = state.events[k];
+      if (n.start_ts > e.start_ts && n.location && n.location !== e.location) return n;
+    }
+    return null;
+  }
+  /* 面板上現在這一項該用的時機：只有「現在這一項」才看時鐘，預覽別項一律當剛到 */
+  function esPhaseNow(e) {
+    var cur = currentEvent();
+    return cur && cur.id === e.id ? esPhase(e, nowTs()) : "arrive";
+  }
+
+  var esShown = null;          // 西文面板現在開著、顯示哪一項（沒開就是 null；openModal 會清掉）
+  var esKey = "";              // 面板上次畫的時候「現在這一項＋問候語＋時機」，變了才重畫
+  function esKeyNow() {
+    var cur = currentEvent();
+    return (cur ? cur.id + "|" + esPhase(cur, nowTs()) : "|") + "|" + greeting()[0];
+  }
+
+  /* 「西文」：某一項（預設現在這一項）的全螢幕大字——店名、地址、下一站、現在可能用到的句子、依地點類型展開的段落。版型沿用 openDriver。 */
+  function openSpanish(ev) {
+    var e = ev && ev.id ? ev : currentEvent();      // 按鈕的 click 會傳進事件物件，沒有 id 就當沒傳
     if (!e) { toast("目前沒有行程"); return; }
+    var cur = currentEvent();
     var body = openModal("說西班牙文");
     $modal.classList.add("driver");
-    body.appendChild(el("div", "es-meta", e.title + "　" + e.day_label + " " + e.time_label));
-    if (e.location) {
-      var i = e.location.indexOf(",");
-      body.appendChild(el("div", "drv-name", i > 0 ? e.location.slice(0, i) : e.location));
-      if (i > 0) body.appendChild(el("div", "drv-addr", e.location.slice(i + 1).trim()));
+    esShown = e;
+    esKey = esKeyNow();
+    var root = el("div", "es-root");
+    var list = el("div", "es-list"), view = el("div", "es-view");
+    root.appendChild(list);
+    root.appendChild(view);
+    body.appendChild(root);
+
+    // 點一句 → 只顯示這一句（同一個面板裡切換，返回時捲動位置不變）
+    var saved = 0, scroller = $modalBody.parentNode;      // 捲動的是外面的 .modal-box
+    function show(p) {
+      saved = scroller.scrollTop;
+      view.textContent = "";
+      var back = el("button", "es-back", "返回");
+      back.type = "button";
+      view.appendChild(back);
+      var l = el("div", "es-big", p[0]);
+      l.lang = "es";
+      view.appendChild(l);
+      if (p[1]) view.appendChild(el("div", "es-bigzh", p[1]));
+      root.classList.add("showing");
+      scroller.scrollTop = 0;
     }
-    (PHRASES[e.category] || PHRASES.prep).concat(PHRASES.help).forEach(function (p) {
+    view.addEventListener("click", function () {
+      root.classList.remove("showing");
+      scroller.scrollTop = saved;
+    });
+
+    var idx = state.events.indexOf(e);
+    var nav = el("div", "es-nbtns");
+    [["◀ 上一項", idx - 1], ["下一項 ▶", idx + 1]].forEach(function (b) {
+      var btn = el("button", "es-navbtn", b[0]);
+      btn.type = "button";
+      var t = state.events[b[1]];
+      btn.disabled = !t;
+      if (t) btn.addEventListener("click", function () { openSpanish(t); });
+      nav.appendChild(btn);
+    });
+    list.appendChild(nav);
+
+    list.appendChild(el("div", "es-meta", (cur && e.id === cur.id ? "現在這一項" : "預覽") + "：" +
+      e.title + "　" + e.day_label + " " + e.time_label));
+    var abroad = !!e.tz && e.tz !== "Europe/Madrid";
+    if (abroad) list.appendChild(el("div", "es-meta", "這一站不在西班牙，西文多半用不到。"));
+    if (e.location) {
+      var nm = splitLoc(e);
+      list.appendChild(el("div", "es-label", "現在"));
+      list.appendChild(el("div", "drv-name", nm[0]));
+      if (nm[1]) list.appendChild(el("div", "drv-addr", nm[1]));
+    }
+
+    var phase = esPhaseNow(e);
+    var hhmm = (e.start_at || "").slice(11, 16);
+    function fill(s) { return String(s || "").replace(/\{time\}/g, hhmm); }
+    function item(p) {
       var box = el("div", "es-item");
-      var es = el("div", "es-line", p[0]);
+      var es = el("div", "es-line", fill(p[0]));
       es.lang = "es";
       box.appendChild(es);
-      box.appendChild(el("div", "es-zh", p[1]));
-      body.appendChild(box);
+      if (p[1]) box.appendChild(el("div", "es-zh", fill(p[1])));
+      box.addEventListener("click", function () { show([fill(p[0]), fill(p[1])]); });
+      return box;
+    }
+    function section(title, note, items, open) {
+      var det = el("details", "es-sec");
+      det.open = open;
+      det.appendChild(el("summary", null, title));
+      if (note) det.appendChild(el("div", "es-note", note));
+      items.forEach(function (p) { det.appendChild(item(p)); });
+      return det;
+    }
+
+    var nx = nextStop(e), nextBlk = null;
+    if (nx) {
+      var nn = splitLoc(nx);
+      nextBlk = el("div", "es-next");
+      nextBlk.appendChild(el("div", "es-label", "下一站：" + (nx.day_key !== e.day_key ? nx.day_label + " " : "") +
+        nx.time_label + " " + nx.title));
+      nextBlk.appendChild(el("div", "es-nname", nn[0]));
+      if (nn[1]) nextBlk.appendChild(el("div", "es-naddr", nn[1]));
+      var row = el("div", "es-nbtns");
+      var d = el("button", "es-navbtn", "🚕 給司機看");
+      d.type = "button";
+      d.addEventListener("click", function () { openDriver(nx); });
+      var g = el("button", "es-navbtn", "🧭 導航");
+      g.type = "button";
+      g.addEventListener("click", function () { window.open(navUrl(nx), "_blank", "noopener"); });
+      row.appendChild(d);
+      row.appendChild(g);
+      nextBlk.appendChild(row);
+    }
+
+    // 展開的在前（依 esSections 的順序），其餘照資料順序，help 永遠最後；不在西班牙就全部收合
+    var openIds = abroad ? [] : esSections(e);
+    var gr = greeting();
+    function itemsOf(s) {
+      var its = s.id === "basic" ? [[gr[0], gr[1], s.items[0][2]]].concat(s.items.slice(1)) : s.items;
+      return its;
+    }
+    var opened = openIds.map(function (id) { return PHRASES.filter(function (s) { return s.id === id; })[0]; })
+      .filter(Boolean);
+    var rest = PHRASES.filter(function (s) { return openIds.indexOf(s.id) < 0 && s.id !== "help"; })
+      .concat(PHRASES.filter(function (s) { return s.id === "help" && openIds.indexOf(s.id) < 0; }));
+
+    // 現在可能用到：展開段落裡符合目前時機的句子，最多 4 句，第一段先
+    var now4 = [];
+    opened.forEach(function (s) {
+      itemsOf(s).forEach(function (p) { if (p[2] === phase && now4.length < 4) now4.push(p); });
     });
+    var nowBlk = null;
+    if (now4.length) nowBlk = section("現在可能用到", "", now4, true);
+    // 現在／下一站在最上面（一打開就看得到下一站），句子段落在它們下面；要走了（leave）時下一站同樣在句子上面
+    if (nextBlk) list.appendChild(nextBlk);
+    if (nowBlk) list.appendChild(nowBlk);
+
+    opened.forEach(function (s) {          // 展開的段落：符合目前時機的句子排前面，其餘照資料順序
+      var its = itemsOf(s);
+      its = its.filter(function (p) { return p[2] === phase; }).concat(its.filter(function (p) { return p[2] !== phase; }));
+      list.appendChild(section(s.title, s.note, its, true));
+    });
+    rest.forEach(function (s) { list.appendChild(section(s.title, s.note, itemsOf(s), false)); });
+  }
+  /* 面板開著時跟著時間走：「現在這一項」換了（或時機、問候語換了）就重畫。
+     原本就跟著現在這一項、或現在這一項剛好走到正在預覽的那項，就換成現在這一項；否則留在預覽的那項。
+     點開單句的畫面不重畫，免得正在給人看時被換掉。 */
+  function refreshSpanish() {
+    if (!esShown || $modal.hidden || !$modal.classList.contains("driver")) return;
+    var key = esKeyNow();
+    if (key === esKey || document.querySelector(".es-root.showing")) return;
+    var cur = currentEvent();
+    var follows = !cur || esKey.split("|")[0] === String(esShown.id) || cur.id === esShown.id;
+    var next = follows ? cur : state.events.filter(function (x) { return x.id === esShown.id; })[0];
+    if (next) openSpanish(next);
   }
 
   function openNav() {
     var e = currentEvent();
     if (!e || !e.location) return;
-    window.open("https://www.google.com/maps/dir/?api=1&destination=" + encodeURIComponent(e.location),
-                "_blank", "noopener");
+    window.open(navUrl(e), "_blank", "noopener");
   }
 
   /* 沒住宿、或現在這一項沒填地點，對應的按鈕就藏起來。藏／現會讓頂欄多一排或少一排：
