@@ -446,7 +446,7 @@ textarea{min-height:5rem;resize:vertical}
 .ov-cat-b{padding:.1rem 0 .6rem}
 .ov-tail{height:0}
 .ov-home .drv-open{margin:.4rem 0;min-height:44px;font-size:13px}
-.ov-city{margin:.7rem 0 0;font-size:11px;font-weight:800;letter-spacing:.06em;color:var(--accent)}
+.ov-city{margin:18px 0 -8px;font-size:11px;font-weight:800;letter-spacing:.06em;color:var(--accent)}
 /* 一列下面的細節：小字、不可點 */
 .ov-det{margin:0 0 .3rem 44px;font-size:11px;line-height:1.35;color:var(--dim);overflow-wrap:anywhere}
 .ov-det > div{margin-top:.1rem}
@@ -456,7 +456,8 @@ textarea{min-height:5rem;resize:vertical}
 .ov-dh{color:var(--dim)}
 /* guide 內文 */
 .ov-g{font-size:12px;line-height:1.4;overflow-wrap:anywhere}
-.ov-g-h{margin:.7rem 0 .1rem;font-size:12.5px;font-weight:800;color:var(--accent)}
+.ov-g-h{margin:14px 0 5px;padding:4px 8px;border-radius:6px;background:#26354f;border-left:4px solid var(--accent);
+  font-size:12.5px;font-weight:800;color:var(--fg)}
 .ov-g > .ov-g-h:first-child{margin-top:.3rem}
 .ov-g-p{margin:.2rem 0;color:#dbe3f0}
 .ov-g-li{position:relative;margin:.15rem 0;padding-left:1em;color:#dbe3f0}
@@ -471,10 +472,16 @@ textarea{min-height:5rem;resize:vertical}
 .modal-head{z-index:2}
 .ov-stale{margin:.4rem 0;padding:.35rem .6rem;border-radius:8px;background:var(--warn-bg);color:var(--warn-fg);
   box-shadow:inset 0 0 0 1px var(--warn-line);font-size:12px;font-weight:700}
-.ov-day{display:flex;align-items:baseline;gap:.5rem;margin:.5rem 0 .1rem;padding-bottom:.15rem;
-  border-bottom:1px solid var(--line);font-size:12px;font-weight:800;color:var(--dim)}
+/* 一天的開頭：實心色條，左邊一條粗線；一天裡每項行程各自一個框 */
+.ov-day{display:flex;align-items:baseline;gap:.5rem;margin:16px 0 6px;padding:5px 8px;border-radius:6px;
+  background:#26354f;border-left:4px solid var(--accent);font-size:13px;font-weight:800;color:var(--fg)}
+.ov-day.today{border-left-color:var(--now-gold)}
+.ov-ev{margin:0 0 6px;padding:3px 7px 4px;border:1px solid #43536f;border-radius:8px;background:var(--card)}
+.ov-ev.past{border-color:var(--line)}
+.ov-ev.running{border-color:var(--now-gold)}
+.ov-ev .ov-det{margin:3px 0 0;padding-top:3px;border-top:1px solid var(--line)}
 .ov-day:first-child,.ov-stale + .ov-day{margin-top:.3rem}
-.ov-day-c{font-weight:600;color:var(--dim2);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ov-day-c{font-weight:600;color:#b9c6dc;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ov-day-d{flex:none;white-space:nowrap}
 .ov-day.today .ov-day-d{color:var(--now-gold)}
 .ov-row{display:flex;align-items:baseline;gap:.45rem;width:100%;background:none;border:0;border-radius:8px;

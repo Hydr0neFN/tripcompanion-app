@@ -2275,8 +2275,19 @@
 
     var lastSec = null, prevOpen = null, held = null, lastCity = "", tripFirst = false;
     // prevOpen：上一列是還沒畫「抵達」的交通列（給 leg=arrive 接上去）；held：它的細節等「抵達」接完才放
-    function flush() { if (held) { days.appendChild(held); held = null; } }
+    /* 一項行程一個框（ov-ev）：出門、等候、標題、細節都放同一框；「出發」和接著的「抵達」也同一框。
+       「現在」線和日期標題在框外。newBox() 先把上一框收尾，再開新的；同一項行程只開一次。 */
+    var bx = null, opened = false;
+    function flush() { if (held) { bx.appendChild(held); held = null; } }
+    function newBox() {
+      if (opened) return;
+      flush();
+      bx = el("div", "ov-ev");
+      days.appendChild(bx);
+      opened = true;
+    }
     events.forEach(function (e, i) {
+      opened = false;
       var g = sec[e.day_key];
       var newDay = g !== lastSec;
       if (newDay) {
@@ -2336,17 +2347,17 @@
       if (isLeg && !headed && !newDay) {
         var wt = transferWait(events[i - 1], e);
         if (wt) {
-          flush();
+          newBox();
           var wp = bufferPlan(e), wd = el("div", "ov-wait", wp ? wt.replace("轉乘等候", "預留") : wt);
           if (wp) { wd.appendChild(el("span", "ov-plan", wp)); planShown = true; }
-          days.appendChild(wd);
+          bx.appendChild(wd);
           headed = true;
           join = false;
         }
       }
       if (!isPrep && e.leave_at) {
-        flush();
-        days.appendChild(accessRow(e, ended, jump));
+        newBox();
+        bx.appendChild(accessRow(e, ended, jump));
         headed = true;
         join = false;
         if (bufferPlan(e)) planShown = true;
@@ -2369,13 +2380,15 @@
         if (tk) row.appendChild(el("span", "ov-tk", "🎫"));
       }
       row.addEventListener("click", jump);
-      if (!join) flush();
-      days.appendChild(row);
+      if (!join) newBox();
+      bx.appendChild(row);
       if (join) flush();
+      bx.classList.toggle("past", ended && !isRun);
+      if (isRun) bx.classList.add("running");
       var det = ovDetail(e, ended && !isRun, planShown);
       if (det) {
         if (prevOpen === row) held = det;      // 還沒畫「抵達」：細節等下一列接上來再放
-        else days.appendChild(det);
+        else bx.appendChild(det);
       }
     });
     flush();
