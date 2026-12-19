@@ -15,7 +15,7 @@
   var qs = new URLSearchParams(location.search);
   var DEBUG_NOW = qs.get("debug_now") || "";
 
-  var state = { events: [], nightPrep: [], stale: false, liveAt: 0, rev: -1, editing: false, nowTs: 0, fetchedAt: 0,
+  var state = { events: [], nightPrep: [], guide: [], stale: false, liveAt: 0, rev: -1, editing: false, nowTs: 0, fetchedAt: 0,
                 clockLabel: "", tzChoices: [], tripTz: "", gate: false,
                 owner: false, user: "", pendingProposals: 0,
                 live: { trains: {}, weather: { days: {}, warnings: {} } } };
@@ -1415,6 +1415,7 @@
     state.clockLabel = d.clock_label || "";
     state.tzChoices = d.tz_choices || [];
     state.nightPrep = d.night_prep || [];
+    state.guide = d.guide || [];     // 舊的快取沒有這個欄位：只畫每日行程
     state.tripTz = d.trip_tz || "";
     state.pendingProposals = typeof d.pending_proposals === "number" ? d.pending_proposals : 0;
     state.live = d.live || { trains: {}, weather: { days: {}, warnings: {} } };
@@ -1508,6 +1509,7 @@
     modalGen++;
     overviewOpen = false;
     esShown = null;
+    clearOvExtras();
     $modal.classList.remove("overview", "driver");
     $modalTitle.textContent = title;
     $modalBody.textContent = "";
@@ -1521,6 +1523,7 @@
     modalGen++;
     overviewOpen = false;
     esShown = null;
+    clearOvExtras();
     $modal.classList.remove("overview", "driver");
     $modal.hidden = true;
     document.documentElement.style.overflow = "";
@@ -1970,19 +1973,161 @@
     return "現在 " + clockNow().label.slice(-5);
   }
 
+  /* 總覽分幾大類（每日行程、住宿、採買與吃飯、現場規矩、預算、待確認）：一個類別一個按鈕標題，點了展開／收合。
+     每日行程裡每天都寫開，不能單獨收；其餘類別來自伺服器的 guide（state.guide）。
+     標題用 position:sticky 貼在標題列下面（同一個捲動容器 .modal-box 裡），每次只有看到的那一類的標題貼著。 */
+  var OV_OPEN_KEY = "tc_ov_open", ovOpen = {}, ovTail = null, ovAllBtn = null, ovChipRow = null, ovRO = null;
+  try {
+    var ovSaved = JSON.parse(localStorage.getItem(OV_OPEN_KEY) || "null");
+    if (ovSaved && typeof ovSaved === "object") ovOpen = ovSaved;
+  } catch (err) { /* 壞掉或被擋：用預設 */ }
+  function ovSave() {
+    try { localStorage.setItem(OV_OPEN_KEY, JSON.stringify(ovOpen)); } catch (err) { /* 滿了或被擋：略過 */ }
+  }
+  function ovIsOpen(key) {      // 沒手動開關過：只有每日行程預設展開
+    return Object.prototype.hasOwnProperty.call(ovOpen, key) ? !!ovOpen[key] : key === "days";
+  }
+  function ovBox() { return $modal.querySelector(".modal-box"); }
+  function ovSetTop() {          // 標題列（含捷徑列）的高度 → 類別標題貼在它下面
+    var box = ovBox(), head = $modal.querySelector(".modal-head");
+    if (box && head) box.style.setProperty("--ov-top", head.offsetHeight + "px");
+  }
+  function clearOvExtras() {
+    var xs = $modal.querySelectorAll(".modal-head .ov-extra");
+    for (var i = 0; i < xs.length; i++) xs[i].parentNode.removeChild(xs[i]);
+    ovAllBtn = ovChipRow = ovTail = null;
+    if (ovRO) { ovRO.disconnect(); ovRO = null; }
+    var box = ovBox();
+    if (box) box.style.removeProperty("--ov-top");
+  }
+  /* 捲到指定位置；要的位置比內容還長就在最後墊一塊空白，不然標題收合後回不到原來的螢幕位置 */
+  function ovSetScroll(box, want) {
+    var max = box.scrollHeight - box.clientHeight;
+    if (want > max && ovTail) ovTail.style.height = ((parseFloat(ovTail.style.height) || 0) + want - max) + "px";
+    box.scrollTop = want;
+  }
+  function ovCats() { return $modalBody.querySelectorAll(".ov-cat"); }
+  function ovSyncAll() {
+    if (!ovAllBtn) return;
+    var cs = ovCats(), all = cs.length > 0;
+    for (var i = 0; i < cs.length; i++) if (cs[i].firstChild.getAttribute("aria-expanded") !== "true") all = false;
+    ovAllBtn.textContent = all ? "全部收合" : "全部展開";
+  }
+  /* 開關一個類別。keepPlace：被點的標題留在螢幕上原來的位置（它貼在上面時收合，內容變短，
+     不補償的話標題會被甩到別處）。 */
+  function ovSetCat(wrap, open, keepPlace) {
+    var h = wrap.firstChild, box = ovBox();
+    var before = h.getBoundingClientRect().top;
+    h.setAttribute("aria-expanded", open ? "true" : "false");
+    wrap.lastChild.hidden = !open;
+    ovOpen[wrap.dataset.cat] = open;
+    ovSave();
+    if (keepPlace && box) {
+      var d = h.getBoundingClientRect().top - before;
+      if (d) ovSetScroll(box, box.scrollTop + d);
+    }
+    ovSyncAll();
+  }
+  function ovToggleAll() {
+    var cs = ovCats(), open = ovAllBtn.textContent === "全部展開";
+    for (var i = 0; i < cs.length; i++) ovSetCat(cs[i], open, false);
+    var box = ovBox();
+    if (box && !open) box.scrollTop = 0;
+  }
+  /* 捷徑：打開那一類，把它的標題捲到標題列正下方；「今天」把現在線放在可見區上方三分之一處；
+     「每日行程」捲到旅程第一天（行前準備排在它前面，不用先滑過去） */
+  function ovGo(key, today) {
+    var wrap = $modalBody.querySelector('.ov-cat[data-cat="' + key + '"]'), box = ovBox();
+    if (!wrap || !box) return;
+    if (wrap.firstChild.getAttribute("aria-expanded") !== "true") ovSetCat(wrap, true, false);
+    var bt = box.getBoundingClientRect().top, top = bt + parseFloat(box.style.getPropertyValue("--ov-top") || 0);
+    var line = key === "days" && today ? wrap.querySelector(".ov-now") : null;
+    var first = key === "days" && !today ? wrap.querySelector(".ov-day.trip-first") : null;
+    if (line) {
+      var hh = wrap.firstChild.offsetHeight, room = box.clientHeight - (top - bt) - hh;
+      ovSetScroll(box, box.scrollTop + line.getBoundingClientRect().top - (top + hh + room * 0.33));
+    } else if (first) {
+      ovSetScroll(box, box.scrollTop + first.getBoundingClientRect().top - (top + wrap.firstChild.offsetHeight));
+    } else {
+      ovSetScroll(box, box.scrollTop + wrap.getBoundingClientRect().top - top);
+    }
+  }
+  function ovCat(c) {
+    var open = ovIsOpen(c.key);
+    var wrap = el("section", "ov-cat");
+    wrap.dataset.cat = c.key;
+    var h = el("button", "ov-cat-h");
+    h.type = "button";
+    h.id = "ovh-" + c.key;
+    h.setAttribute("aria-expanded", open ? "true" : "false");
+    h.setAttribute("aria-controls", "ovb-" + c.key);
+    h.appendChild(el("span", "ov-caret", "▸"));
+    h.appendChild(el("span", "ov-cat-n", c.name));
+    if (c.sum) h.appendChild(el("span", "ov-cat-s", c.sum));
+    h.addEventListener("click", function () {
+      ovSetCat(wrap, h.getAttribute("aria-expanded") !== "true", true);
+    });
+    var b = el("div", "ov-cat-b");
+    b.id = "ovb-" + c.key;
+    b.hidden = !open;
+    b.appendChild(c.node);
+    wrap.appendChild(h);
+    wrap.appendChild(b);
+    return wrap;
+  }
+
+  /* guide 內文（純文字）：「## 」小標、「- 」條列、「! 」警告、「= 名稱 | 內容 | 備註」一組、其餘是段落 */
+  function renderGuide(text) {
+    var root = el("div", "ov-g");
+    String(text || "").split("\n").forEach(function (raw) {
+      var l = raw.trim();
+      if (!l) return;
+      if (l.indexOf("## ") === 0) { root.appendChild(rich("h3", "ov-g-h", l.slice(3))); return; }
+      if (l.indexOf("- ") === 0) { root.appendChild(rich("div", "ov-g-li", l.slice(2))); return; }
+      if (l.indexOf("! ") === 0) { root.appendChild(rich("div", "ov-g-warn", "⚠️ " + l.slice(2))); return; }
+      if (l.indexOf("= ") === 0) {
+        var p = l.slice(2).split("|").map(function (s) { return s.trim(); });
+        var kv = el("div", "ov-g-kv");
+        kv.appendChild(rich("span", "ov-g-k", p[0]));
+        kv.appendChild(rich("span", "ov-g-v", p[1] || ""));
+        if (p.length > 2 && p.slice(2).join("")) kv.appendChild(rich("span", "ov-g-n", p.slice(2).join(" | ")));
+        root.appendChild(kv);
+        return;
+      }
+      root.appendChild(rich("div", "ov-g-p", l));
+    });
+    return root;
+  }
+  /* 收合時標題上的一行摘要：有小標就列小標，沒有就取第一行 */
+  function guideSummary(text) {
+    var heads = [], first = "", labels = [];
+    String(text || "").split("\n").forEach(function (raw) {
+      var l = raw.trim();
+      if (!l) return;
+      if (l.indexOf("## ") === 0) heads.push(l.slice(3).replace(/<\/?b>/g, "").trim());
+      else if (l.indexOf("= ") === 0) labels.push(l.slice(2).split(" | ")[0].replace(/<\/?b>/g, "").trim());
+      if (l.indexOf("## ") !== 0 && !first) first = l.replace(/^(- |! |= )/, "").replace(/<\/?b>/g, "").replace(/\s*\|\s*/g, "　");
+    });
+    return heads.length > 1 ? heads.join("・") : labels.length > 1 ? labels.join("・") : heads.length ? heads[0] : first;
+  }
+
   function openOverview() {
     var body = openModal("行程總覽");
     $modal.classList.add("overview");
     overviewOpen = true;
     overviewKey = "";
+    var head = $modal.querySelector(".modal-head");
+    ovAllBtn = el("button", "ov-all ov-extra");
+    ovAllBtn.type = "button";
+    ovAllBtn.addEventListener("click", ovToggleAll);
+    head.insertBefore(ovAllBtn, document.getElementById("modalClose"));
+    ovChipRow = el("div", "ov-chiprow ov-extra");
+    head.appendChild(ovChipRow);
+    if (window.ResizeObserver) { ovRO = new ResizeObserver(ovSetTop); ovRO.observe(head); }
+    ovSetTop();
     updateOverview();
-    // 打開時把「現在」線放在面板上方約三分之一處
-    var box = $modal.querySelector(".modal-box");
-    var line = body.querySelector(".ov-now");
-    if (box && line) {
-      var r = line.getBoundingClientRect(), b = box.getBoundingClientRect();
-      box.scrollTop += r.top - b.top - b.height * 0.33;
-    }
+    // 打開時：每日行程是開的就把「現在」線放在標題列下面可見區的上方三分之一處
+    if (body.querySelector('.ov-cat[data-cat="days"] > .ov-cat-b:not([hidden])')) ovGo("days", true);
   }
 
   /* ---- 總覽的交通段：導航 App 式（出發點／路線／抵達點）。只改交通與「出門」的畫法，其餘列照舊 ---- */
@@ -2090,39 +2235,30 @@
     return m ? waitText(m) : "";
   }
 
-  /* 時鐘每次跳動都會叫這裡。版面只有在資料或「現在」的位置變了才重建（重建時保留捲動位置），
-     平常只換線上的時間文字 —— 不在家人捲動清單時整個重畫。 */
-  function updateOverview() {
-    var body = $modalBody;
-    var events = state.events;
-    var now = nowTs();
-    var cut = events.length;          // 第一個還沒開始的行程；「現在」線就畫在它前面
-    var running = [];
-    for (var i = 0; i < events.length; i++) {
-      if (events[i].start_ts <= now && !hasEnded(events[i], now)) running.push(events[i].id);
-      if (cut === events.length && events[i].start_ts > now) cut = i;
+  /* 一列下面的細節（警告、備註、小提示、前一晚）：全部攤開，點它什麼都不會發生（點上面那一列才跳到卡片）。
+     出門／travel_note 已經在「出門」那一列，預留的那一行已經接在空檔下面，這裡不再重複。 */
+  function ovDetail(e, past, planShown) {
+    var d = el("div", "ov-det" + (past ? " past" : ""));
+    function lines(t) {
+      return String(t || "").split("\n").map(function (x) { return x.trim(); }).filter(Boolean);
     }
-    var key = [state.rev, events.length, cut, running.join(","), state.stale ? state.liveAt : 0,
-               cut < events.length ? dateIn(now, events[cut].tz) : "", liveSig(now)].join("|");
-    if (key === overviewKey) {
-      var ln = body.querySelector(".ov-now");
-      if (ln) ln.firstChild.textContent = nowLineText();
-      return;
-    }
-    overviewKey = key;
-    var box = $modal.querySelector(".modal-box");
-    var keep = box ? box.scrollTop : 0;
-    body.textContent = "";
+    lines(e.warning).forEach(function (t) { d.appendChild(rich("div", "ov-dw", "⚠️ " + t.replace(/^(<b>)?\s*⚠️?\s*/, "$1"))); });
+    lines(e.notes).forEach(function (t) {
+      if (planShown && /^預留[:：]/.test(t.replace(/<[^>]*>/g, ""))) return;
+      d.appendChild(rich("div", "ov-dn", t));
+    });
+    String(e.hint || "").split(/\n\s*\n/).forEach(function (blk) {
+      var ls = lines(blk);
+      ls.forEach(function (t, i) { d.appendChild(rich("div", "ov-dh", (i ? "" : "💡 ") + t)); });
+    });
+    lines(e.eve).forEach(function (t, i) { d.appendChild(rich("div", "ov-dn", (i ? "" : "🌙 ") + t)); });
+    return d.firstChild ? d : null;
+  }
 
-    var home = tonightLodging();
-    if (home) {      // 黏在標題列下面：打開時清單會捲到「現在」，按鈕不能跟著捲走
-      var hb = driverBtn(home, "🚕 回住處・" + home.location.split(",")[0]);
-      hb.style.top = $modal.querySelector(".modal-head").offsetHeight + "px";
-      body.appendChild(hb);
-    }
-    if (state.stale) body.appendChild(el("div", "ov-stale", "沒網路・" + relTime(state.liveAt) + " 的資料"));
-    if (!events.length) { body.appendChild(el("div", "trip-end", "還沒有任何行程。")); return; }
-
+  /* 每日行程：整趟行程從頭寫到尾，每天都攤開。回傳 {node, sum}。
+     「現在」線畫在第一個還沒開始的行程前面。 */
+  function buildOvDays(events, now, cut, running) {
+    var days = el("div", "ov-days");
     function nowLine() {
       var d = el("div", "ov-now");
       d.appendChild(el("span", null, nowLineText()));
@@ -2137,31 +2273,52 @@
     var lineAboveHeader = atBoundary && dateIn(now, events[cut].tz) !== events[cut].day_key;
     var todayKey = dateIn(now, (events[Math.min(cut, events.length - 1)] || {}).tz);
 
-    var lastSec = null, prevOpen = null;   // prevOpen：上一列是還沒畫「抵達」的交通列（給 leg=arrive 接上去）
+    var lastSec = null, prevOpen = null, held = null, lastCity = "", tripFirst = false;
+    // prevOpen：上一列是還沒畫「抵達」的交通列（給 leg=arrive 接上去）；held：它的細節等「抵達」接完才放
+    function flush() { if (held) { days.appendChild(held); held = null; } }
     events.forEach(function (e, i) {
       var g = sec[e.day_key];
       var newDay = g !== lastSec;
       if (newDay) {
-        if (i === cut && lineAboveHeader) body.appendChild(nowLine());
+        flush();
+        if (i === cut && lineAboveHeader) days.appendChild(nowLine());
         lastSec = g;
         // 城市欄常寫成「馬德里 → 托雷多」：拆開、去掉連續重複，整天串成一條「馬德里→托雷多→馬德里」
-        var cities = [];
+        var cities = [], tickets = false, real = false;
         events.forEach(function (x) {
-          if (sec[x.day_key] !== g || !x.city) return;
+          if (sec[x.day_key] !== g) return;
+          if (x.attachments && x.attachments.length) tickets = true;
+          if (x.category !== "prep") real = true;
+          if (!x.city) return;
           x.city.split("→").forEach(function (c) {
             c = c.trim();
-            if (c && cities[cities.length - 1] !== c) cities.push(c);
+            c = c.replace(/機場$/, "");
+            if (c && cities.indexOf(c) < 0) cities.push(c);
           });
         });
-        var h = el("div", "ov-day" + (g.days.indexOf(todayKey) >= 0 ? " today" : ""));
+        // 城市標籤：這天結束時人在哪（最後一個行程城市欄的最後一段），換城市才寫
+        var home = "";
+        if (g.key !== "prep") {
+          var lastEv = null;
+          events.forEach(function (x) { if (sec[x.day_key] === g) lastEv = x; });
+          home = String((lastEv && lastEv.city) || "").split("→").pop().trim().replace(/機場$/, "");
+        }
+        if (home !== lastCity) {
+          if (home) days.appendChild(el("div", "ov-city", home));
+          lastCity = home;
+        }
+        var h = el("div", "ov-day" + (g.days.indexOf(todayKey) >= 0 ? " today" : "") +
+                          (g.key !== "prep" && real && !tripFirst ? " trip-first" : ""));
+        if (g.key !== "prep" && real) tripFirst = true;
         h.appendChild(el("span", "ov-day-d", g.key === "prep" ? g.full : e.day_label));
         if (g.key !== "prep" && cities.length) h.appendChild(el("span", "ov-day-c", cities.join("→")));
         var owx = g.key !== "prep" ? wxNode(e.day_key, "ov-day-w") : null;
         if (owx) h.appendChild(owx);
-        body.appendChild(h);
+        if (tickets) h.appendChild(el("span", "ov-tk", "🎫"));
+        days.appendChild(h);
       }
       var headed = false;
-      if (i === cut && !lineAboveHeader) { body.appendChild(nowLine()); headed = true; }
+      if (i === cut && !lineAboveHeader) { flush(); days.appendChild(nowLine()); headed = true; }
       var isRun = running.indexOf(e.id) >= 0;
       var tk = ticketState(e, now);
       var ended = hasEnded(e, now);
@@ -2174,22 +2331,31 @@
         });
       };
       var isLeg = !isPrep && e.category === "transport";
+      var join = isLeg && e.leg === "arrive" && prevOpen && !headed && !newDay;
+      var planShown = false;
       if (isLeg && !headed && !newDay) {
         var wt = transferWait(events[i - 1], e);
         if (wt) {
+          flush();
           var wp = bufferPlan(e), wd = el("div", "ov-wait", wp ? wt.replace("轉乘等候", "預留") : wt);
-          if (wp) wd.appendChild(el("span", "ov-plan", wp));
-          body.appendChild(wd);
+          if (wp) { wd.appendChild(el("span", "ov-plan", wp)); planShown = true; }
+          days.appendChild(wd);
           headed = true;
+          join = false;
         }
       }
-      if (!isPrep && e.leave_at) { body.appendChild(accessRow(e, ended, jump)); headed = true; }
+      if (!isPrep && e.leave_at) {
+        flush();
+        days.appendChild(accessRow(e, ended, jump));
+        headed = true;
+        join = false;
+        if (bufferPlan(e)) planShown = true;
+      }
       var row = el("button", "ov-row" + (isLeg ? " ov-leg" : "") +
                              (isRun ? " running" : (ended ? " past" : "")) +
                              (tk === "today" ? " tk-today" : ""));
       row.type = "button";
       if (isLeg) {
-        var join = e.leg === "arrive" && prevOpen && !headed && !newDay;
         var hasArr = fillLeg(row, e, tk, join);
         if (join) { prevOpen.classList.add("ov-cont"); row.classList.add("ov-join"); }
         prevOpen = hasArr || e.leg === "arrive" ? null : row;
@@ -2203,10 +2369,84 @@
         if (tk) row.appendChild(el("span", "ov-tk", "🎫"));
       }
       row.addEventListener("click", jump);
-      body.appendChild(row);
+      if (!join) flush();
+      days.appendChild(row);
+      if (join) flush();
+      var det = ovDetail(e, ended && !isRun, planShown);
+      if (det) {
+        if (prevOpen === row) held = det;      // 還沒畫「抵達」：細節等下一列接上來再放
+        else days.appendChild(det);
+      }
     });
-    if (cut === events.length) body.appendChild(nowLine());
-    if (Object.keys(state.live.weather.days).length) body.appendChild(el("div", "ov-credit", "天氣：Open-Meteo・警報：MeteoAlarm"));
+    flush();
+    if (cut === events.length) days.appendChild(nowLine());
+    if (Object.keys(state.live.weather.days).length) days.appendChild(el("div", "ov-credit", "天氣：Open-Meteo・警報：MeteoAlarm"));
+    var nDays = groups.filter(function (g) {
+      return g.key !== "prep" && events.some(function (x) { return g.days.indexOf(x.day_key) >= 0 && x.category !== "prep"; });
+    }).length;
+    return { node: days, sum: nDays + " 天・" + events.length + " 項" };
+  }
+
+  /* 時鐘每次跳動都會叫這裡。版面只有在資料或「現在」的位置變了才重建（重建時保留捲動位置，
+     類別開合記在 ovOpen），平常只換線上的時間文字 —— 不在家人捲動清單時整個重畫。 */
+  function updateOverview() {
+    var body = $modalBody;
+    var events = state.events;
+    var now = nowTs();
+    var cut = events.length;          // 第一個還沒開始的行程；「現在」線就畫在它前面
+    var running = [];
+    for (var i = 0; i < events.length; i++) {
+      if (events[i].start_ts <= now && !hasEnded(events[i], now)) running.push(events[i].id);
+      if (cut === events.length && events[i].start_ts > now) cut = i;
+    }
+    var key = [state.rev, events.length, cut, running.join(","), state.stale ? state.liveAt : 0,
+               cut < events.length ? dateIn(now, events[cut].tz) : "", liveSig(now),
+               (state.guide || []).length].join("|");
+    if (key === overviewKey) {
+      var ln = body.querySelector(".ov-now");
+      if (ln) ln.firstChild.textContent = nowLineText();
+      return;
+    }
+    overviewKey = key;
+    var box = ovBox();
+    var keep = box ? box.scrollTop : 0;
+    body.textContent = "";
+
+    var home = tonightLodging();
+    if (home) {      // 不黏：整頁只有一個黏住的標題（目前這一類的標題）；頂欄另有「回住處」鈕
+      var hw = el("div", "ov-home");
+      hw.appendChild(driverBtn(home, "🚕 回住處・" + home.location.split(",")[0]));
+      body.appendChild(hw);
+    }
+    if (state.stale) body.appendChild(el("div", "ov-stale", "沒網路・" + relTime(state.liveAt) + " 的資料"));
+    var cats = [];
+    if (events.length) {
+      var dv = buildOvDays(events, now, cut, running);
+      cats.push({ key: "days", name: "每日行程", sum: dv.sum, node: dv.node });
+    } else {
+      body.appendChild(el("div", "trip-end", "還沒有任何行程。"));
+    }
+    (state.guide || []).forEach(function (g) {
+      cats.push({ key: "g_" + g.key, name: g.title, sum: guideSummary(g.body), node: renderGuide(g.body) });
+    });
+    cats.forEach(function (c) { body.appendChild(ovCat(c)); });
+    ovTail = el("div", "ov-tail");
+    body.appendChild(ovTail);
+
+    if (ovChipRow) {
+      ovChipRow.textContent = "";
+      var chips = (events.length ? [{ key: "days", name: "今天", today: true }] : []).concat(cats.map(function (c) {
+        return { key: c.key, name: c.name };
+      }));
+      chips.forEach(function (c) {
+        var b = el("button", "ov-chip", c.name);
+        b.type = "button";
+        b.addEventListener("click", function () { ovGo(c.key, c.today); });
+        ovChipRow.appendChild(b);
+      });
+    }
+    ovSyncAll();
+    ovSetTop();
     if (box) box.scrollTop = keep;
   }
   document.getElementById("overviewBtn").addEventListener("click", openOverview);

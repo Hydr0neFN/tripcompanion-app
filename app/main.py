@@ -524,11 +524,18 @@ def _pending_proposals_count(con) -> int:
     return int(con.execute("SELECT COUNT(*) c FROM proposals WHERE status='pending'").fetchone()["c"])
 
 
+def load_guide(con) -> list[dict]:
+    return [dict(r) for r in con.execute(
+        "SELECT key, grp, title, position, body, updated_at FROM guide_sections "
+        "ORDER BY position, key").fetchall()]
+
+
 def build_state(now: datetime.datetime) -> dict:
     con = db.connect()
     try:
         events = load_events(con)
         prep = load_prep(con)
+        guide = load_guide(con)
         rev = db.get_rev(con)
     finally:
         con.close()
@@ -544,6 +551,7 @@ def build_state(now: datetime.datetime) -> dict:
         "title": TRIP_TITLE,
         "events": events,
         "night_prep": prep,
+        "guide": guide,
         "live": live.snapshot(),
     }
 
@@ -568,6 +576,56 @@ def api_state(request: Request):
 
 
 # ---------------------------------------------------------------------- events
+
+GUIDE_KEY_RE = re.compile(r"^[A-Za-z0-9_-]{1,40}$")
+
+
+@app.put("/api/guide/{key}")
+def put_guide(request: Request, key: str, payload: dict = Body(...)):
+    """Upsert one overview guide section (non-event content of the 總覽)."""
+    if (err := need_owner(request)):
+        return err
+    if not GUIDE_KEY_RE.match(key):
+        return jresp({"error": "key 只能用英數字、底線、連字號（最多 40 字）"}, 400)
+    title = (payload.get("title") or "").strip()[:80]
+    if not title:
+        return jresp({"error": "標題不能空白"}, 400)
+    try:
+        position = int(payload.get("position") or 0)
+    except (TypeError, ValueError):
+        return jresp({"error": "position 要是整數"}, 400)
+    grp = (payload.get("grp") or "").strip()[:40]
+    body = (payload.get("body") or "").replace("\r\n", "\n").strip()[:20000]
+    con = db.connect()
+    try:
+        con.execute(
+            "INSERT INTO guide_sections(key,grp,title,position,body,updated_at) "
+            "VALUES(?,?,?,?,?,datetime('now')) "
+            "ON CONFLICT(key) DO UPDATE SET grp=excluded.grp, title=excluded.title, "
+            "position=excluded.position, body=excluded.body, updated_at=excluded.updated_at",
+            (key, grp, title, position, body),
+        )
+        db.bump_rev(con)
+        con.commit()
+        return jresp({"ok": True})
+    finally:
+        con.close()
+
+
+@app.delete("/api/guide/{key}")
+def delete_guide(request: Request, key: str):
+    if (err := need_owner(request)):
+        return err
+    con = db.connect()
+    try:
+        if con.execute("DELETE FROM guide_sections WHERE key=?", (key,)).rowcount == 0:
+            return jresp({"error": "找不到這個段落"}, 404)
+        db.bump_rev(con)
+        con.commit()
+        return jresp({"ok": True})
+    finally:
+        con.close()
+
 
 OPTIONAL_TEXT = ("hint", "eve")
 LEGS = ("", "depart", "arrive")

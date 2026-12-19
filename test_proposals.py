@@ -167,6 +167,47 @@ class ProposalsTests(unittest.TestCase):
         )
         self.assertEqual(r.status_code, 200)
 
+    def test_guide_sections_owner_only_upsert_delete(self):
+        body = {"grp": "Group A", "title": "Section A", "position": 2, "body": "## Sub\n- one\n= k | v | n"}
+        # Unauthed -> 401, non-owner -> 403
+        self.assertEqual(self.client.put("/api/guide/sec-a", json=body).status_code, 401)
+        self.assertEqual(self.client.put("/api/guide/sec-a", headers=self.mom_hdr, json=body).status_code, 403)
+        self.assertEqual(self.client.delete("/api/guide/sec-a", headers=self.mom_hdr).status_code, 403)
+        self.assertEqual(self.client.get("/api/state", headers=self.owner_hdr).json()["guide"], [])
+
+        rev0 = self.client.get("/api/state", headers=self.owner_hdr).json()["rev"]
+        self.assertEqual(self.client.put("/api/guide/sec-a", headers=self.owner_hdr, json=body).status_code, 200)
+        self.assertEqual(
+            self.client.put("/api/guide/sec-b", headers=self.owner_hdr, json={**body, "title": "Section B", "position": 1}).status_code,
+            200,
+        )
+        st = self.client.get("/api/state", headers=self.mom_hdr).json()
+        self.assertEqual(st["rev"], rev0 + 2)
+        self.assertEqual([g["key"] for g in st["guide"]], ["sec-b", "sec-a"])      # ordered by position
+        self.assertEqual(st["guide"][1]["body"], body["body"])
+
+        # Upsert replaces, does not duplicate
+        self.assertEqual(
+            self.client.put("/api/guide/sec-a", headers=self.owner_hdr, json={**body, "title": "Renamed", "position": 5}).status_code,
+            200,
+        )
+        st = self.client.get("/api/state", headers=self.owner_hdr).json()
+        self.assertEqual([(g["key"], g["title"]) for g in st["guide"]], [("sec-b", "Section B"), ("sec-a", "Renamed")])
+
+        # Validation
+        self.assertEqual(self.client.put("/api/guide/sec-a", headers=self.owner_hdr, json={**body, "title": " "}).status_code, 400)
+        self.assertEqual(self.client.put("/api/guide/bad key", headers=self.owner_hdr, json=body).status_code, 400)
+        self.assertEqual(self.client.put("/api/guide/sec-a", headers=self.owner_hdr, json={**body, "position": "x"}).status_code, 400)
+
+        # Delete
+        rev1 = st["rev"]
+        self.assertEqual(self.client.delete("/api/guide/sec-a", headers=self.owner_hdr).status_code, 200)
+        self.assertEqual(self.client.delete("/api/guide/sec-a", headers=self.owner_hdr).status_code, 404)
+        self.assertEqual(self.client.delete("/api/guide/sec-b", headers=self.owner_hdr).status_code, 200)
+        st = self.client.get("/api/state", headers=self.owner_hdr).json()
+        self.assertEqual(st["guide"], [])
+        self.assertEqual(st["rev"], rev1 + 2)
+
     def test_proposal_lifecycle_and_visibility(self):
         ev = self._first_event()
         old_title = ev["title"]

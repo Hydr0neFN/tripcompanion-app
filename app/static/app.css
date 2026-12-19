@@ -413,20 +413,72 @@ textarea{min-height:5rem;resize:vertical}
 /* ------------------------------------------------------------------ 總覽（頂欄按鈕 + 底部面板） */
 #overviewBtn{color:var(--fg)}
 /* 固定高度：內容在時鐘跳動時重建，面板也不會忽高忽低 */
-.modal.overview .modal-box{height:88vh;height:88dvh}
-.modal.overview .modal-body{padding:.4rem var(--pad) 1.2rem}
+.modal.overview .modal-box{height:100vh;height:100dvh;max-height:none;border:0;border-radius:0;overflow-anchor:none;
+  padding-bottom:env(safe-area-inset-bottom)}
+.modal.overview .modal-body{padding:0 var(--pad) 0}
+/* 標題列：標題、全部展開／收合、關閉；下面一列類別捷徑。整塊黏在最上面（.modal-head 本來就是 sticky）。
+   手指點的目標 >= 44px；清單裡的字小一點，要看清楚就兩指放大。 */
+.modal.overview .modal-head{flex-wrap:wrap;align-items:center;gap:8px;font-size:15px;
+  padding:calc(.25rem + env(safe-area-inset-top)) var(--pad) .35rem}
+.modal.overview #modalTitle{flex:1;min-width:0}
+.modal.overview .icon-btn{min-width:44px;min-height:44px}
+/* 看起來 36px 高，上下各多 4px 可以點；跟下面的捷徑列之間留空，不會黏在一起 */
+.ov-all::after{content:"";position:absolute;inset:-4px 0}
+.ov-all{position:relative;min-height:36px;padding:0 .8rem;border:1px solid var(--line);border-radius:10px;background:var(--card2);
+  color:var(--fg);font:inherit;font-size:13px;font-weight:700;white-space:nowrap}
+.ov-chiprow{flex:0 0 100%;display:flex;gap:8px;overflow-x:auto;scrollbar-width:none}
+.ov-chiprow::-webkit-scrollbar{display:none}
+.ov-chip{flex:1 0 auto;min-height:36px;padding:0 3px;border-radius:9px;border:1px solid var(--line);
+  background:var(--card2);color:var(--fg);font:inherit;font-size:11px;font-weight:700;white-space:nowrap}
+.ov-chip:active{background:var(--line)}
+/* 類別標題：貼在標題列正下方（--ov-top = 標題列高度，JS 量的）；不透明底，內容從它下面捲過去 */
+.ov-cat-h{position:sticky;top:var(--ov-top,0);z-index:1;display:flex;align-items:center;gap:.5rem;
+  width:calc(100% + 2 * var(--pad));margin:0 calc(-1 * var(--pad));padding:0 var(--pad);min-height:44px;
+  background:var(--card);border:0;border-top:1px solid var(--line);border-bottom:1px solid var(--line);
+  color:var(--fg);font:inherit;font-size:14px;font-weight:800;text-align:left}
+.ov-cat-h:active{background:var(--card2)}
+.ov-caret{flex:none;width:1em;color:var(--dim)}
+.ov-cat-h[aria-expanded="true"] .ov-caret{transform:rotate(90deg)}
+.ov-cat-n{flex:none;white-space:nowrap}
+.ov-cat-s{flex:1;min-width:0;font-size:11px;font-weight:500;color:var(--dim);white-space:nowrap;
+  overflow:hidden;text-overflow:ellipsis}
+.ov-cat + .ov-cat{margin-top:8px}
+.ov-cat-b{padding:.1rem 0 .6rem}
+.ov-tail{height:0}
+.ov-home .drv-open{margin:.4rem 0;min-height:44px;font-size:13px}
+.ov-city{margin:.7rem 0 0;font-size:11px;font-weight:800;letter-spacing:.06em;color:var(--accent)}
+/* 一列下面的細節：小字、不可點 */
+.ov-det{margin:0 0 .3rem 44px;font-size:11px;line-height:1.35;color:var(--dim);overflow-wrap:anywhere}
+.ov-det > div{margin-top:.1rem}
+.ov-det.past{opacity:.6}
+.ov-dw{color:var(--warn-fg)}
+.ov-dn{color:#c9d4e6}
+.ov-dh{color:var(--dim)}
+/* guide 內文 */
+.ov-g{font-size:12px;line-height:1.4;overflow-wrap:anywhere}
+.ov-g-h{margin:.7rem 0 .1rem;font-size:12.5px;font-weight:800;color:var(--accent)}
+.ov-g > .ov-g-h:first-child{margin-top:.3rem}
+.ov-g-p{margin:.2rem 0;color:#dbe3f0}
+.ov-g-li{position:relative;margin:.15rem 0;padding-left:1em;color:#dbe3f0}
+.ov-g-li::before{content:"•";position:absolute;left:.25em;color:var(--dim)}
+.ov-g-warn{margin:.3rem 0;padding:.25rem .5rem;border-radius:6px;background:var(--warn-bg);color:var(--warn-fg);
+  box-shadow:inset 0 0 0 1px var(--warn-line)}
+.ov-g-kv{display:flex;flex-wrap:wrap;gap:0 .6rem;margin:.1rem 0;padding:.25rem 0;border-bottom:1px solid var(--line)}
+.ov-g-k{flex:0 1 auto;max-width:45%;color:var(--dim);font-weight:700}
+.ov-g-v{flex:1 1 40%;min-width:0;text-align:right}
+.ov-g-n{flex:0 0 100%;font-size:11px;color:var(--dim)}
 /* 標題列要蓋在捲上去的清單列上面（按鈕列自成圖層時會疊到標題上） */
 .modal-head{z-index:2}
 .ov-stale{margin:.4rem 0;padding:.35rem .6rem;border-radius:8px;background:var(--warn-bg);color:var(--warn-fg);
-  box-shadow:inset 0 0 0 1px var(--warn-line);font-size:.85rem;font-weight:700}
-.ov-day{display:flex;align-items:baseline;gap:.6rem;margin:.9rem 0 .15rem;padding-bottom:.2rem;
-  border-bottom:1px solid var(--line);font-size:.85rem;font-weight:800;color:var(--dim)}
+  box-shadow:inset 0 0 0 1px var(--warn-line);font-size:12px;font-weight:700}
+.ov-day{display:flex;align-items:baseline;gap:.5rem;margin:.5rem 0 .1rem;padding-bottom:.15rem;
+  border-bottom:1px solid var(--line);font-size:12px;font-weight:800;color:var(--dim)}
 .ov-day:first-child,.ov-stale + .ov-day{margin-top:.3rem}
 .ov-day-c{font-weight:600;color:var(--dim2);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ov-day-d{flex:none;white-space:nowrap}
 .ov-day.today .ov-day-d{color:var(--now-gold)}
 .ov-row{display:flex;align-items:baseline;gap:.45rem;width:100%;background:none;border:0;border-radius:8px;
-  padding:.3rem .2rem;color:var(--fg);font:inherit;font-size:.95rem;line-height:1.35;text-align:left}
+  padding:.15rem .2rem;color:var(--fg);font:inherit;font-size:12.5px;line-height:1.35;text-align:left}
 .ov-row:active{background:var(--card2)}
 .ov-t{flex:0 0 auto;min-width:2.9em;color:var(--dim);font-variant-numeric:tabular-nums;font-size:.9em}
 .ov-i{flex:0 0 auto;width:1.25em;text-align:center;font-size:.9em}
@@ -436,7 +488,7 @@ textarea{min-height:5rem;resize:vertical}
 .ov-row.running{color:var(--now-gold);font-weight:700;box-shadow:inset 3px 0 0 var(--now-gold);padding-left:.55rem}
 .ov-row.running .ov-t{color:var(--now-gold)}
 .ov-now{display:flex;align-items:center;gap:.5rem;margin:.2rem 0;color:var(--now-gold);
-  font-size:.8rem;font-weight:800;font-variant-numeric:tabular-nums;white-space:nowrap}
+  font-size:11px;font-weight:800;font-variant-numeric:tabular-nums;white-space:nowrap}
 .ov-now::after{content:"";flex:1;height:2px;border-radius:2px;background:var(--now-gold);
   box-shadow:0 0 6px rgba(242,184,75,.45)}
 
@@ -451,13 +503,13 @@ textarea{min-height:5rem;resize:vertical}
 .ov-dotc.arr .ov-dot{background:var(--bg2);box-shadow:inset 0 0 0 3px var(--lc)}
 .ov-vl{justify-self:center;align-self:stretch;width:3px;min-height:1.2rem;border-radius:2px;background:var(--lc)}
 .ov-lx{min-width:0;overflow-wrap:anywhere}
-.ov-lbl{margin-right:.4rem;font-size:.8rem;font-weight:700;color:var(--dim)}
+.ov-lbl{margin-right:.4rem;font-size:11px;font-weight:700;color:var(--dim)}
 .ov-pl{font-weight:600}
 .ov-chips{display:flex;flex-wrap:wrap;align-items:center;gap:.2rem .5rem;min-width:0;padding:.3rem 0;overflow-wrap:anywhere}
 .ov-ct{font-weight:700}
-.ov-cs{font-size:.85rem;color:var(--dim)}
+.ov-cs{font-size:11px;color:var(--dim)}
 .ov-pill{padding:.05rem .5rem;border-radius:999px;border:1px solid var(--lc);color:var(--fg);
-  font-size:.82rem;font-weight:700;white-space:nowrap}
+  font-size:11px;font-weight:700;white-space:nowrap}
 /* 只有出發、沒有抵達的那一列，下面接一筆「抵達」：線一路連過去 */
 .ov-row.ov-cont{padding-bottom:0}
 .ov-row.ov-join{padding-top:0}
@@ -465,13 +517,13 @@ textarea{min-height:5rem;resize:vertical}
   background:var(--lc)}
 .ov-row.running .ov-lt,.ov-row.running .ov-lbl{color:var(--now-gold)}
 /* 出門（較淡、較小）與轉乘空檔（一條細字） */
-.ov-row.ov-acc{align-items:flex-start;padding-top:.15rem;padding-bottom:.15rem;font-size:.82rem;color:var(--dim)}
+.ov-row.ov-acc{align-items:flex-start;padding-top:.1rem;padding-bottom:.1rem;font-size:11.5px;color:var(--dim)}
 .ov-acc-b{display:flex;flex-direction:column;min-width:0;overflow-wrap:anywhere}
 .ov-acc-n{color:var(--fg)}
 /* 預留時間要做的事（安檢、報到…）：接在等候字樣下面，一般字重 */
 .ov-plan{display:block;font-weight:400;color:var(--fg);line-height:1.35;margin-top:.1rem}
 .ov-wait{margin:.05rem 0 .05rem 3.3em;padding:.05rem 0 .05rem .6rem;border-left:2px dashed var(--dim);
-  font-size:.82rem;font-weight:600;color:var(--dim)}
+  font-size:11px;font-weight:600;color:var(--dim)}
 
 /* ------------------------------------------------------------------ 票券標示
    藍色 = 票（accent），和金色「現在」、琥珀色「注意」分開。「今天要用」實心，其他有票的只描邊。 */
@@ -518,10 +570,10 @@ textarea{min-height:5rem;resize:vertical}
 .ov-chips .live-badge{font-size:.82rem;padding:.02rem .5rem}
 .ov-chips .live-upd{font-size:.75rem}
 .day-wx{flex:none;margin-left:.1rem;color:var(--dim);font-size:min(.8rem,15px);font-weight:600;letter-spacing:0}
-.ov-day-w{flex:none;margin-left:auto;font-size:.82rem;font-weight:600;color:var(--dim)}
+.ov-day-w{flex:none;margin-left:auto;font-size:11px;font-weight:600;color:var(--dim)}
 .day-wx.stale,.ov-day-w.stale{opacity:.5}
 .ov-day{flex-wrap:wrap}
-.ov-credit{margin:1rem 0 .4rem;text-align:center;font-size:.75rem;color:var(--dim2)}
+.ov-credit{margin:.6rem 0 .2rem;text-align:center;font-size:10.5px;color:var(--dim2)}
 
 /* 氣象警報：頁首下面一條細橫幅，單行、超出用刪節號，不讓頁首長高 */
 .topbar{flex-wrap:wrap}

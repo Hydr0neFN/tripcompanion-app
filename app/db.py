@@ -69,6 +69,14 @@ CREATE TABLE IF NOT EXISTS proposals(
   note TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_proposals_status ON proposals(status);
+CREATE TABLE IF NOT EXISTS guide_sections(
+  key TEXT PRIMARY KEY,
+  grp TEXT NOT NULL DEFAULT '',        -- plain group label shown above the sections (not collapsible)
+  title TEXT NOT NULL,
+  position INTEGER NOT NULL DEFAULT 0,
+  body TEXT NOT NULL DEFAULT '',       -- plain text, line format documented in app.js renderGuideBody
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
 """
 
 
