@@ -1,0 +1,89 @@
+// Frontend checks for deep links (#ev=), edit proposals, owner review, and MCP setup UI.
+// Run:  node test_frontend_proposals.js
+const fs = require("fs");
+const vm = require("vm");
+const assert = require("assert");
+
+const src = fs.readFileSync(__dirname + "/app/static/app.js", "utf8");
+const html = fs.readFileSync(__dirname + "/app/templates/index.html", "utf8");
+
+// Required strings / endpoints / handlers
+const requiredInJs = [
+  "function parseDeepLinkId",
+  "#ev=",
+  "history.replaceState",
+  "hashchange",
+  "/api/proposals",
+  "/approve",
+  "/reject",
+  "/api/mcp/setup-code",
+  "/api/mcp/grants",
+  "建議修改",
+  "建議刪除這個行程",
+  "建議新增行程",
+  "待審",
+  "核准",
+  "退回",
+  "Claude 連線",
+  "給誰用",
+  "產生連線碼",
+  "我的建議",
+  "已送出，等管理者核准",
+  "現在離線，連上網路再送出",
+  "pending_proposals",
+  "state.owner",
+  "state.editing",
+  "退回原因：",
+  "確定要建議刪除「\" + ev.title + \"」嗎？",
+];
+requiredInJs.forEach((s) => {
+  assert(src.includes(s), "missing in app.js: " + s);
+});
+
+// Item 1: expired-session login redirects preserve location.hash inside encodeURIComponent
+const loginRedirects = src.match(/location\.replace\("\/_hgn\/login\?next=" \+ encodeURIComponent\([^)]+\)\);/g) || [];
+assert.strictEqual(loginRedirects.length, 2, "expected 2 login redirect calls, got " + loginRedirects.length);
+loginRedirects.forEach((line) => {
+  assert(
+    line.includes("encodeURIComponent(location.pathname + location.search + location.hash)"),
+    "login redirect missing location.hash: " + line
+  );
+});
+
+// Item 4: approve and reject handlers both handle HTTP 409 by showing message and calling onReload()
+const approveBlock = /api\("\/api\/proposals\/" \+ p\.id \+ "\/approve"[\s\S]*?\}\);/.exec(src);
+const rejectBlock = /api\("\/api\/proposals\/" \+ p\.id \+ "\/reject"[\s\S]*?\}\);/.exec(src);
+assert(approveBlock, "approve handler block not found");
+assert(rejectBlock, "reject handler block not found");
+[["approve", approveBlock[0]], ["reject", rejectBlock[0]]].forEach(([name, block]) => {
+  assert(block.includes("status === 409"), name + " handler missing 409 check");
+  assert(block.includes("toast("), name + " handler missing toast() on 409");
+  assert(/if\s*\(onReload\)\s*onReload\(\)|onReload\(\)/.test(block.split("status === 409")[1]), name + " handler missing onReload() on 409");
+});
+
+// Item 6: rejection note label changed from "回覆：" to "退回原因："
+assert(!src.includes("回覆："), "stale label 回覆： still present in app.js");
+assert(src.includes('"prop-note", "退回原因："'), "prop-note should use 退回原因：");
+
+// Item 7: delete-proposal confirm prompt includes 嗎
+assert(!src.includes('確定要建議刪除「" + ev.title + "」？'), "stale confirm text without 嗎 still present in app.js");
+
+// Verify #ev=<id> parser behavior directly
+const m = /function parseDeepLinkId\(hashStr\) \{[\s\S]*?\n  \}/.exec(src);
+assert(m, "parseDeepLinkId block not found");
+const ctx = {};
+vm.createContext(ctx);
+vm.runInContext(m[0] + "\nthis.parseDeepLinkId = parseDeepLinkId;", ctx);
+assert.strictEqual(ctx.parseDeepLinkId("#ev=42"), 42);
+assert.strictEqual(ctx.parseDeepLinkId("#ev=0"), 0);
+assert.strictEqual(ctx.parseDeepLinkId("#ev=abc"), null);
+assert.strictEqual(ctx.parseDeepLinkId("#other=42"), null);
+assert.strictEqual(ctx.parseDeepLinkId(""), null);
+assert.strictEqual(ctx.parseDeepLinkId(null), null);
+
+// Required topbar controls in index.html
+["pendingBtn", "editToggle", "mcpBtn", "myPropBtn"].forEach((id) => {
+  assert(html.includes('id="' + id + '"'), "missing in index.html: #" + id);
+});
+
+console.log("test_frontend_proposals.js ok: " + requiredInJs.length + " checks, 6 parseDeepLinkId cases");
