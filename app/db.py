@@ -53,6 +53,22 @@ CREATE TABLE IF NOT EXISTS meta(
   k TEXT PRIMARY KEY,
   v TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS proposals(
+  id INTEGER PRIMARY KEY,
+  created_at TEXT NOT NULL,
+  author TEXT NOT NULL,
+  source TEXT NOT NULL,
+  action TEXT NOT NULL,
+  event_id INTEGER,
+  fields TEXT NOT NULL DEFAULT '{}',
+  before TEXT NOT NULL DEFAULT '{}',
+  reason TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'pending',
+  decided_at TEXT,
+  decided_by TEXT,
+  note TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_proposals_status ON proposals(status);
 """
 
 

@@ -102,7 +102,7 @@ class GateAuthTests(unittest.TestCase):
         hdr = make_gate_header(self.key_hex, label="媽媽")
         r = self.client.get("/api/auth", headers={"X-HGN-Gate": hdr})
         self.assertEqual(r.status_code, 200)
-        self.assertEqual(r.json(), {"authed": True, "gate": True, "user": "媽媽", "pin_len": 4})
+        self.assertEqual(r.json(), {"authed": True, "gate": True, "user": "媽媽", "pin_len": 4, "owner": True})
         self.assertNotIn("tc_session", r.headers.get("set-cookie", ""))
 
         r = self.client.get("/api/state", headers={"X-HGN-Gate": hdr})
@@ -175,7 +175,7 @@ class GateAuthTests(unittest.TestCase):
         with patch.object(main.time, "time", return_value=1800000000):
             r = self.client.get("/api/auth", headers={"X-HGN-Gate": f"{payload}.{sig}"})
         self.assertEqual(r.status_code, 200)
-        self.assertEqual(r.json(), {"authed": True, "gate": True, "user": "Alice", "pin_len": main.PIN_LEN})
+        self.assertEqual(r.json(), {"authed": True, "gate": True, "user": "Alice", "pin_len": main.PIN_LEN, "owner": True})
 
     def test_non_ascii_header_fields_fall_back_to_pin(self):
         now = 1800000000
@@ -246,12 +246,12 @@ class GateAuthTests(unittest.TestCase):
 
         r = self.client.get("/api/auth")
         self.assertEqual(r.status_code, 200)
-        self.assertEqual(r.json(), {"authed": True, "pin_len": main.PIN_LEN})
+        self.assertEqual(r.json(), {"authed": True, "pin_len": main.PIN_LEN, "owner": True})
 
         bad_hdr = make_gate_header(self.key_hex, sig_override="f" * 64)
         r = self.client.get("/api/auth", headers={"X-HGN-Gate": bad_hdr})
         self.assertEqual(r.status_code, 200)
-        self.assertEqual(r.json(), {"authed": True, "pin_len": main.PIN_LEN})
+        self.assertEqual(r.json(), {"authed": True, "pin_len": main.PIN_LEN, "owner": True})
         self.assertEqual(self.client.get("/api/state", headers={"X-HGN-Gate": bad_hdr}).status_code, 200)
 
         # Valid gate header + existing near-expiry tc_session must NOT renew/set tc_session

@@ -4,22 +4,28 @@ import base64
 import datetime
 import hashlib
 import hmac
+import html
+import json
+import logging
 import os
 import pathlib
 import re
 import secrets
 import time
+import urllib.parse
 import uuid
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 from fastapi import Body, FastAPI, File, Request, UploadFile
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from . import db, live
+from . import db, live, mcp, mcpoauth
 from .schema import CATEGORIES, tz_badge, tz_display, valid_tz
+
+log = logging.getLogger("tripcompanion")
 
 # 本機／Pi 上放的是真實行程（app/seed_local.py，不進 repo）；
 # repo 裡只有合成的示範資料。有真的就用真的。
@@ -84,11 +90,76 @@ MAX_FAILS_PER_IP = 10
 MAX_FAILS_GLOBAL = 400         # backstop for spoofed X-Forwarded-For; deliberately far
                                # above MAX_FAILS_PER_IP so one attacker cannot lock every editor out
 
+DEFAULT_PUBLIC_HOST = "trip.hydr0negnetwork.de"
+OWNER_FORBIDDEN_MSG = "只有行程管理者可以直接修改，請用「建議修改」"
+MCP_PATHS = frozenset({
+    "/mcp",
+    "/.well-known/oauth-protected-resource",
+    "/.well-known/oauth-protected-resource/mcp",
+    "/.well-known/oauth-authorization-server",
+    "/.well-known/oauth-authorization-server/mcp",
+    "/oauth/register",
+    "/oauth/authorize",
+    "/oauth/token",
+})
+AUTHZ_FIELDS = ("response_type", "client_id", "redirect_uri", "code_challenge",
+                "code_challenge_method", "state", "scope", "resource")
+EVENT_COLS = (
+    "title", "category", "start_at", "end_at", "tz", "city", "location", "code",
+    "warning", "notes", "hint", "eve", "leave_at", "travel_note",
+    "arrival_place", "platform", "service_no", "leg",
+)
+
+oauth = mcpoauth.Store(lambda: db.DATA_DIR / "mcpoauth.json")
+_register_throttle = mcpoauth.SlidingThrottle(limit=10, window_seconds=3600, global_limit=400)
+_authz_fail_throttle = mcpoauth.SlidingThrottle(limit=10, window_seconds=600, global_limit=400)
+_token_throttle = mcpoauth.SlidingThrottle(limit=20, window_seconds=600, global_limit=400)
+
+
+def _strip_host_port(raw: str) -> str:
+    raw = (raw or "").strip().lower()
+    if raw.startswith("["):
+        end = raw.find("]")
+        return (raw[1:end] if end != -1 else raw).rstrip(".")
+    return raw.split(":", 1)[0].rstrip(".")
+
+
+def mcp_host() -> str:
+    return _strip_host_port(os.environ.get("TRIPCOMPANION_MCP_HOST", ""))
+
+
+def public_host() -> str:
+    return _strip_host_port(os.environ.get("TRIPCOMPANION_PUBLIC_HOST", "")) or DEFAULT_PUBLIC_HOST
+
+
+def _req_host(request: Request) -> str:
+    return _strip_host_port(request.headers.get("host", ""))
+
+
+def is_mcp_request(request: Request) -> bool:
+    mhost = mcp_host()
+    return bool(mhost and _req_host(request) == mhost)
+
+
+def mcp_base() -> str:
+    return f"https://{mcp_host()}"
+
+
+def mcp_resource() -> str:
+    return f"{mcp_base()}/mcp"
+
 
 @app.middleware("http")
-async def cache_headers(request: Request, call_next):
+async def host_and_cache_middleware(request: Request, call_next):
+    path = request.url.path
+    is_mcp_path = path in MCP_PATHS
+    if is_mcp_request(request):
+        if not is_mcp_path:
+            return jresp({"error": "not found"}, 404)
+    elif is_mcp_path:
+        return jresp({"error": "not found"}, 404)
     resp = await call_next(request)
-    if request.url.path.startswith("/static/"):
+    if path.startswith("/static/"):
         resp.headers["Cache-Control"] = "public, max-age=31536000, immutable"
     return resp
 
@@ -99,6 +170,10 @@ def startup() -> None:
         raise RuntimeError(
             "TRIPCOMPANION_PIN is unset or still the template value. Refusing to start — "
             "set a real PIN in the EnvironmentFile (see deploy/tripcompanion.service) or your shell."
+        )
+    if not owner_labels():
+        log.warning(
+            "TRIPCOMPANION_OWNER_LABELS is unset or empty; every authenticated user has owner privileges."
         )
     db.init()
     global _SESSION_KEY
@@ -294,6 +369,8 @@ def _decode_gate_label(b64_label: str) -> str | None:
 
 def gate_user(request: Request) -> str | None:
     """Verify X-HGN-Gate signed by hgn-gate; return display label or None."""
+    if is_mcp_request(request):
+        return None
     key = _load_gate_key()
     if not key:
         return None
@@ -322,6 +399,8 @@ def gate_user(request: Request) -> str | None:
 def cookie_authed(request: Request) -> bool:
     """Cookie = '<expiry epoch>.<hmac>'. Stateless, so sessions survive a restart or redeploy —
     the PIN now gates viewing too, and a restart must not lock the whole family out mid-trip."""
+    if is_mcp_request(request):
+        return False
     exp, _, sig = request.cookies.get(COOKIE, "").partition(".")
     if not exp.isdigit() or int(exp) < time.time():
         return False
@@ -354,8 +433,34 @@ def file_link_ok(stored: str, exp: str, sig: str) -> bool:
     return hmac.compare_digest(sig, _file_sig(stored, exp))
 
 
+def owner_labels() -> set[str]:
+    raw = os.environ.get("TRIPCOMPANION_OWNER_LABELS", "")
+    return {s.strip() for s in raw.split(",") if s.strip()}
+
+
+def is_owner(request: Request) -> bool:
+    user = gate_user(request)
+    if user is not None:
+        owners = owner_labels()
+        return True if not owners else (user in owners)
+    return cookie_authed(request)
+
+
+def actor_label(request: Request) -> str:
+    user = gate_user(request)
+    return user if user is not None else "PIN"
+
+
 def need_editor(request: Request):
     return None if is_authed(request) else jresp({"error": "需要 PIN"}, 401)
+
+
+def need_owner(request: Request):
+    if not is_authed(request):
+        return jresp({"error": "需要 PIN"}, 401)
+    if not is_owner(request):
+        return jresp({"error": OWNER_FORBIDDEN_MSG}, 403)
+    return None
 
 
 def pin_rate_limited(ip: str) -> bool:
@@ -381,8 +486,14 @@ def record_pin_fail(ip: str) -> None:
 def auth_state(request: Request):
     user = gate_user(request)
     if user is not None:
-        return jresp({"authed": True, "gate": True, "user": user, "pin_len": PIN_LEN})
-    return jresp({"authed": cookie_authed(request), "pin_len": PIN_LEN})
+        return jresp({
+            "authed": True, "gate": True, "user": user, "pin_len": PIN_LEN,
+            "owner": is_owner(request),
+        })
+    authed = cookie_authed(request)
+    if authed:
+        return jresp({"authed": True, "pin_len": PIN_LEN, "owner": True})
+    return jresp({"authed": False, "pin_len": PIN_LEN})
 
 
 @app.post("/api/auth")
@@ -409,12 +520,11 @@ def auth_logout(request: Request):
 
 # ----------------------------------------------------------------------- state
 
-@app.get("/api/state")
-def api_state(request: Request):
-    user = gate_user(request)
-    if user is None and not cookie_authed(request):
-        return jresp({"error": "需要 PIN", "pin_len": PIN_LEN}, 401)
-    now = now_madrid(request)
+def _pending_proposals_count(con) -> int:
+    return int(con.execute("SELECT COUNT(*) c FROM proposals WHERE status='pending'").fetchone()["c"])
+
+
+def build_state(now: datetime.datetime) -> dict:
     con = db.connect()
     try:
         events = load_events(con)
@@ -423,7 +533,7 @@ def api_state(request: Request):
     finally:
         con.close()
     used = sorted({e["tz"] for e in events} | {TRIP_TZ_NAME})
-    resp = jresp({
+    return {
         "trip_tz": TRIP_TZ_NAME,
         "clock_label": tz_display(TRIP_TZ_NAME) + "時間",
         "tz_choices": [{"tz": z, "label": tz_display(z)} for z in used],
@@ -435,7 +545,23 @@ def api_state(request: Request):
         "events": events,
         "night_prep": prep,
         "live": live.snapshot(),
-    })
+    }
+
+
+@app.get("/api/state")
+def api_state(request: Request):
+    user = gate_user(request)
+    if user is None and not cookie_authed(request):
+        return jresp({"error": "需要 PIN", "pin_len": PIN_LEN}, 401)
+    now = now_madrid(request)
+    state = build_state(now)
+    if is_owner(request):
+        con = db.connect()
+        try:
+            state["pending_proposals"] = _pending_proposals_count(con)
+        finally:
+            con.close()
+    resp = jresp(state)
     if user is None:
         renew_session(request, resp)
     return resp
@@ -496,47 +622,56 @@ def clean_event(p: dict) -> tuple[dict | None, str]:
     return data, ""
 
 
+def _insert_event(con, data: dict) -> int:
+    pos = con.execute("SELECT COALESCE(MAX(position),0)+1 p FROM events").fetchone()["p"]
+    cur = con.execute(
+        "INSERT INTO events(title,category,start_at,end_at,tz,city,location,code,"
+        "warning,notes,hint,eve,leave_at,travel_note,arrival_place,platform,service_no,leg,position) "
+        "VALUES(:title,:category,:start_at,:end_at,:tz,"
+        ":city,:location,:code,:warning,:notes,:hint,:eve,:leave_at,:travel_note,"
+        ":arrival_place,:platform,:service_no,:leg,:position)",
+        {"hint": "", "eve": "", "leave_at": "", "travel_note": "", "arrival_place": "", "platform": "",
+         "service_no": "", "leg": "", **data, "position": pos},
+    )
+    return cur.lastrowid
+
+
+def _update_event(con, event_id: int, data: dict) -> int:
+    sets = ", ".join(f"{k}=:{k}" for k in data)     # keys come from clean_event only
+    cur = con.execute(
+        f"UPDATE events SET {sets}, updated_at=datetime('now') WHERE id=:id",
+        {**data, "id": event_id},
+    )
+    return cur.rowcount
+
+
 @app.post("/api/events")
 def create_event(request: Request, payload: dict = Body(...)):
-    if (err := need_editor(request)):
+    if (err := need_owner(request)):
         return err
     data, msg = clean_event(payload)
     if not data:
         return jresp({"error": msg}, 400)
     con = db.connect()
     try:
-        pos = con.execute("SELECT COALESCE(MAX(position),0)+1 p FROM events").fetchone()["p"]
-        cur = con.execute(
-            "INSERT INTO events(title,category,start_at,end_at,tz,city,location,code,"
-            "warning,notes,hint,eve,leave_at,travel_note,arrival_place,platform,service_no,leg,position) "
-            "VALUES(:title,:category,:start_at,:end_at,:tz,"
-            ":city,:location,:code,:warning,:notes,:hint,:eve,:leave_at,:travel_note,"
-            ":arrival_place,:platform,:service_no,:leg,:position)",
-            {"hint": "", "eve": "", "leave_at": "", "travel_note": "", "arrival_place": "", "platform": "",
-             "service_no": "", "leg": "", **data, "position": pos},
-        )
+        eid = _insert_event(con, data)
         db.bump_rev(con)
         con.commit()
-        return jresp({"id": cur.lastrowid})
+        return jresp({"id": eid})
     finally:
         con.close()
 
 
 @app.put("/api/events/{event_id}")
 def update_event(request: Request, event_id: int, payload: dict = Body(...)):
-    if (err := need_editor(request)):
+    if (err := need_owner(request)):
         return err
     data, msg = clean_event(payload)
     if not data:
         return jresp({"error": msg}, 400)
     con = db.connect()
     try:
-        sets = ", ".join(f"{k}=:{k}" for k in data)     # keys come from clean_event only
-        cur = con.execute(
-            f"UPDATE events SET {sets}, updated_at=datetime('now') WHERE id=:id",
-            {**data, "id": event_id},
-        )
-        if cur.rowcount == 0:
+        if _update_event(con, event_id, data) == 0:
             return jresp({"error": "找不到這個事件"}, 404)
         db.bump_rev(con)
         con.commit()
@@ -547,7 +682,7 @@ def update_event(request: Request, event_id: int, payload: dict = Body(...)):
 
 @app.delete("/api/events/{event_id}")
 def delete_event(request: Request, event_id: int):
-    if (err := need_editor(request)):
+    if (err := need_owner(request)):
         return err
     con = db.connect()
     try:
@@ -568,7 +703,7 @@ def delete_event(request: Request, event_id: int):
 @app.post("/api/events/reorder")
 def reorder_events(request: Request, payload: dict = Body(...)):
     """ids in the wanted order; they must all share the same start_at + tz."""
-    if (err := need_editor(request)):
+    if (err := need_owner(request)):
         return err
     ids = [int(i) for i in payload.get("ids", [])][:50]
     if len(ids) < 2:
@@ -662,7 +797,7 @@ def clean_prep(p: dict) -> tuple[dict | None, str]:
 
 @app.post("/api/night_prep")
 def create_prep(request: Request, payload: dict = Body(...)):
-    if (err := need_editor(request)):
+    if (err := need_owner(request)):
         return err
     data, msg = clean_prep(payload)
     if not data:
@@ -692,7 +827,7 @@ def create_prep(request: Request, payload: dict = Body(...)):
 
 @app.put("/api/night_prep/{prep_id}")
 def update_prep(request: Request, prep_id: int, payload: dict = Body(...)):
-    if (err := need_editor(request)):
+    if (err := need_owner(request)):
         return err
     data, msg = clean_prep(payload)
     if not data:
@@ -743,7 +878,7 @@ def set_prep_done(request: Request, prep_id: int, payload: dict = Body(...)):
 
 @app.delete("/api/night_prep/{prep_id}")
 def delete_prep(request: Request, prep_id: int):
-    if (err := need_editor(request)):
+    if (err := need_owner(request)):
         return err
     con = db.connect()
     try:
@@ -756,11 +891,531 @@ def delete_prep(request: Request, prep_id: int):
         con.close()
 
 
+# ------------------------------------------------------------------- proposals
+
+def _utc_now_iso() -> str:
+    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _row_to_event_dict(row) -> dict:
+    return {k: (row[k] if row[k] is not None else "") for k in EVENT_COLS}
+
+
+def create_proposal_record(
+    *,
+    action,
+    event_id,
+    fields,
+    reason,
+    author: str,
+    source: str,
+) -> tuple[int | None, int, str]:
+    action = str(action or "").strip()
+    if action not in ("create", "update", "delete"):
+        return None, 400, "action 必須是 create、update 或 delete"
+    if reason is None:
+        reason_s = ""
+    elif isinstance(reason, str):
+        reason_s = reason.strip()
+    else:
+        return None, 400, "reason 必須是文字"
+    if len(reason_s) > 500:
+        return None, 400, "原因最多 500 字"
+    if fields is None:
+        fields = {}
+    if not isinstance(fields, dict):
+        return None, 400, "fields 必須是物件"
+    for v in fields.values():
+        if v is not None and not isinstance(v, str):
+            return None, 400, "欄位值必須是文字"
+
+    con = db.connect()
+    try:
+        before: dict = {}
+        store_fields: dict = {}
+        target_id: int | None = None
+
+        if action == "create":
+            data, msg = clean_event(fields)
+            if not data:
+                return None, 400, msg
+            store_fields = data
+        elif action == "update":
+            if isinstance(event_id, bool) or not isinstance(event_id, int):
+                return None, 400, "需要整數 event_id"
+            row = con.execute("SELECT * FROM events WHERE id=?", (event_id,)).fetchone()
+            if not row:
+                return None, 404, "找不到這個事件"
+            current = _row_to_event_dict(row)
+            proposed_keys = [k for k in fields if k in EVENT_COLS]
+            if not proposed_keys:
+                return None, 400, "沒有要修改的欄位"
+            merged = {**current, **{k: fields[k] for k in proposed_keys}}
+            data, msg = clean_event(merged)
+            if not data:
+                return None, 400, msg
+            store_fields = {k: data[k] for k in proposed_keys if k in data}
+            before = {k: current[k] for k in store_fields}
+            target_id = event_id
+        else:  # delete
+            if isinstance(event_id, bool) or not isinstance(event_id, int):
+                return None, 400, "需要整數 event_id"
+            row = con.execute("SELECT * FROM events WHERE id=?", (event_id,)).fetchone()
+            if not row:
+                return None, 404, "找不到這個事件"
+            before = _row_to_event_dict(row)
+            target_id = event_id
+
+        cur = con.execute(
+            "INSERT INTO proposals(created_at, author, source, action, event_id, fields, before, reason, status) "
+            "VALUES(?,?,?,?,?,?,?,?, 'pending')",
+            (
+                _utc_now_iso(), author, source, action, target_id,
+                json.dumps(store_fields, ensure_ascii=False),
+                json.dumps(before, ensure_ascii=False),
+                reason_s,
+            ),
+        )
+        db.bump_rev(con)
+        con.commit()
+        return cur.lastrowid, 201, ""
+    finally:
+        con.close()
+
+
+@app.post("/api/proposals")
+def create_proposal(request: Request, payload: dict = Body(...)):
+    if (err := need_editor(request)):
+        return err
+    pid, status, msg = create_proposal_record(
+        action=payload.get("action"),
+        event_id=payload.get("event_id"),
+        fields=payload.get("fields"),
+        reason=payload.get("reason"),
+        author=actor_label(request),
+        source="web",
+    )
+    if pid is None:
+        return jresp({"error": msg}, status)
+    return jresp({"id": pid}, 201)
+
+
+@app.get("/api/proposals")
+def list_proposals(request: Request, status: str = "pending"):
+    if (err := need_editor(request)):
+        return err
+    if status not in ("pending", "all"):
+        return jresp({"error": "status 必須是 pending 或 all"}, 400)
+    where = []
+    params: list = []
+    if status == "pending":
+        where.append("p.status = 'pending'")
+    if not is_owner(request):
+        where.append("p.author = ?")
+        params.append(actor_label(request))
+    clause = ("WHERE " + " AND ".join(where)) if where else ""
+    con = db.connect()
+    try:
+        rows = con.execute(
+            f"SELECT p.*, e.title AS live_title, e.start_at AS live_start_at "
+            f"FROM proposals p LEFT JOIN events e ON e.id = p.event_id "
+            f"{clause} ORDER BY p.id DESC",
+            params,
+        ).fetchall()
+    finally:
+        con.close()
+    items = []
+    for r in rows:
+        try:
+            fields = json.loads(r["fields"] or "{}")
+        except ValueError:
+            fields = {}
+        try:
+            before = json.loads(r["before"] or "{}")
+        except ValueError:
+            before = {}
+        ev_title = r["live_title"] if r["live_title"] is not None else (
+            before.get("title") or fields.get("title") or ""
+        )
+        ev_start = r["live_start_at"] if r["live_start_at"] is not None else (
+            before.get("start_at") or fields.get("start_at") or ""
+        )
+        items.append({
+            "id": r["id"],
+            "created_at": r["created_at"],
+            "author": r["author"],
+            "source": r["source"],
+            "action": r["action"],
+            "event_id": r["event_id"],
+            "event_title": ev_title,
+            "event_start_at": ev_start,
+            "fields": fields,
+            "before": before,
+            "reason": r["reason"],
+            "status": r["status"],
+            "decided_at": r["decided_at"],
+            "decided_by": r["decided_by"],
+            "note": r["note"],
+        })
+    return jresp(items)
+
+
+@app.post("/api/proposals/{proposal_id}/approve")
+def approve_proposal(request: Request, proposal_id: int):
+    if (err := need_owner(request)):
+        return err
+    stored_to_unlink: list[str] = []
+    con = db.connect()
+    try:
+        cur = con.execute(
+            "UPDATE proposals SET status='approved', decided_at=?, decided_by=? "
+            "WHERE id=? AND status='pending'",
+            (_utc_now_iso(), actor_label(request), proposal_id),
+        )
+        if cur.rowcount == 0:
+            con.rollback()
+            exists = con.execute("SELECT 1 FROM proposals WHERE id=?", (proposal_id,)).fetchone()
+            if not exists:
+                return jresp({"error": "找不到這個建議"}, 404)
+            return jresp({"error": "這個建議已經處理過了"}, 409)
+        p = con.execute("SELECT * FROM proposals WHERE id=?", (proposal_id,)).fetchone()
+        fields = json.loads(p["fields"] or "{}")
+        action = p["action"]
+        event_id = p["event_id"]
+
+        if action == "create":
+            data, msg = clean_event(fields)
+            if not data:
+                con.rollback()
+                return jresp({"error": msg}, 400)
+            event_id = _insert_event(con, data)
+            con.execute("UPDATE proposals SET event_id=? WHERE id=?", (event_id, proposal_id))
+        elif action == "update":
+            row = con.execute("SELECT * FROM events WHERE id=?", (event_id,)).fetchone()
+            if not row:
+                con.rollback()
+                return jresp({"error": "找不到原本的事件，可能已被刪除"}, 409)
+            current = _row_to_event_dict(row)
+            merged = {**current, **{k: fields[k] for k in fields if k in EVENT_COLS}}
+            data, msg = clean_event(merged)
+            if not data:
+                con.rollback()
+                return jresp({"error": msg}, 400)
+            _update_event(con, event_id, data)
+        elif action == "delete":
+            stored_to_unlink = [r["stored_name"] for r in con.execute(
+                "SELECT stored_name FROM attachments WHERE event_id=?", (event_id,)).fetchall()]
+            dcur = con.execute("DELETE FROM events WHERE id=?", (event_id,))
+            if dcur.rowcount == 0:
+                con.rollback()
+                return jresp({"error": "找不到原本的事件，可能已被刪除"}, 409)
+        else:
+            con.rollback()
+            return jresp({"error": "未知的 action"}, 400)
+
+        db.bump_rev(con)
+        con.commit()
+    finally:
+        con.close()
+    for name in stored_to_unlink:
+        (db.ATTACH_DIR / name).unlink(missing_ok=True)
+    return jresp({"ok": True, "event_id": event_id})
+
+
+@app.post("/api/proposals/{proposal_id}/reject")
+def reject_proposal(request: Request, proposal_id: int, payload: dict = Body(default={})):
+    if (err := need_owner(request)):
+        return err
+    note = str((payload or {}).get("note") or "").strip()[:500] or None
+    con = db.connect()
+    try:
+        cur = con.execute(
+            "UPDATE proposals SET status='rejected', decided_at=?, decided_by=?, note=? "
+            "WHERE id=? AND status='pending'",
+            (_utc_now_iso(), actor_label(request), note, proposal_id),
+        )
+        if cur.rowcount == 0:
+            con.rollback()
+            exists = con.execute("SELECT 1 FROM proposals WHERE id=?", (proposal_id,)).fetchone()
+            if not exists:
+                return jresp({"error": "找不到這個建議"}, 404)
+            return jresp({"error": "這個建議已經處理過了"}, 409)
+        db.bump_rev(con)
+        con.commit()
+        return jresp({"ok": True})
+    finally:
+        con.close()
+
+
+# ----------------------------------------------------------------- MCP & OAuth
+
+mcp_server = mcp.Server(
+    build_state=build_state,
+    create_proposal=create_proposal_record,
+    public_host_fn=public_host,
+    trip_tz=TRIP_TZ,
+    trip_tz_name=TRIP_TZ_NAME,
+)
+
+
+def _esc(text: str) -> str:
+    return html.escape(str(text), quote=True)
+
+
+def _authz_page(title: str, body: str, status: int = 200) -> HTMLResponse:
+    return HTMLResponse(
+        "<!doctype html><html lang='zh-Hant'><meta charset=utf-8>"
+        "<meta name=viewport content='width=device-width,initial-scale=1'>"
+        f"<title>{_esc(title)}</title>"
+        "<body style='font:16px system-ui;margin:2.5rem auto;max-width:28rem;padding:0 1rem;line-height:1.6'>"
+        f"{body}</body></html>",
+        status_code=status,
+        headers={
+            "X-Frame-Options": "DENY",
+            "Content-Security-Policy": "frame-ancestors 'none'",
+            "Cache-Control": "no-store",
+            "Referrer-Policy": "same-origin",
+        },
+    )
+
+
+def _oauth_error_resp(exc: mcpoauth.OAuthError) -> JSONResponse:
+    return JSONResponse(exc.body(), status_code=exc.status, headers={"Cache-Control": "no-store"})
+
+
+def _mcp_unauthorized(error: str = "") -> JSONResponse:
+    challenge = f'Bearer resource_metadata="{mcp_base()}/.well-known/oauth-protected-resource/mcp"'
+    if error:
+        challenge += f', error="{error}"'
+    return JSONResponse(
+        {"error": error or "unauthorized", "error_description": "sign in: this server uses OAuth"},
+        status_code=401,
+        headers={"WWW-Authenticate": challenge, "Cache-Control": "no-store"},
+    )
+
+
+def _authz_validate(p: dict):
+    client = oauth.client(p.get("client_id", ""))
+    if not client:
+        return None, _authz_page("找不到用戶端", "<h1>找不到用戶端</h1><p>這個連線器尚未註冊，請移除後重新新增。</p>", 400)
+    if not mcpoauth.redirect_matches(client["redirect_uris"], p.get("redirect_uri", "")):
+        return None, _authz_page("重導網址不符", "<h1>重導網址不符</h1>", 400)
+
+    def back(error: str, desc: str):
+        q = {"error": error, "error_description": desc, "iss": mcp_base()}
+        if p.get("state"):
+            q["state"] = p["state"]
+        sep = "&" if "?" in p["redirect_uri"] else "?"
+        return RedirectResponse(p["redirect_uri"] + sep + urllib.parse.urlencode(q), status_code=303)
+
+    if p.get("response_type") != "code":
+        return None, back("unsupported_response_type", "only code is supported")
+    if p.get("code_challenge_method") != "S256" or len(p.get("code_challenge", "")) < 43:
+        return None, back("invalid_request", "PKCE with S256 is required")
+    resource = (p.get("resource") or mcp_resource()).rstrip("/")
+    if resource != mcp_resource():
+        return None, back("invalid_target", "unknown resource")
+    return client, None
+
+
+def _render_consent(client: dict, p: dict, error_msg: str = "", status: int = 200) -> HTMLResponse:
+    hidden = "".join(f"<input type=hidden name='{k}' value='{_esc(v)}'>" for k, v in p.items())
+    err_html = f"<p style='color:#c0392b;font-weight:600'>{_esc(error_msg)}</p>" if error_msg else ""
+    body = (
+        "<h1 style='font-size:1.25rem'>授權 Claude 讀取旅程夥伴（唯讀＋可送出修改建議）</h1>"
+        f"<p>用戶端：<b>{_esc(client['name'])}</b></p>"
+        f"{err_html}"
+        "<form method=post action='/oauth/authorize'>"
+        f"{hidden}"
+        "<label style='display:block;margin:.75rem 0 .25rem'>連線碼</label>"
+        "<input name=code autocomplete=one-time-code autocapitalize=characters required "
+        "style='font-size:1.1rem;padding:.5rem;width:100%;box-sizing:border-box;letter-spacing:.15em'>"
+        "<button type=submit style='margin-top:1rem;font-size:1rem;padding:.6rem 1.4rem'>允許</button>"
+        "</form>"
+    )
+    return _authz_page("授權 Claude 讀取旅程夥伴", body, status=status)
+
+
+@app.post("/api/mcp/setup-code")
+def create_mcp_setup_code(request: Request, payload: dict = Body(...)):
+    if (err := need_owner(request)):
+        return err
+    mhost = mcp_host()
+    if not mhost:
+        return jresp({"error": "MCP 尚未啟用"}, 404)
+    try:
+        rec = oauth.issue_setup_code((payload or {}).get("person"))
+    except mcpoauth.OAuthError as exc:
+        return jresp({"error": exc.description or exc.code}, exc.status)
+    return jresp({**rec, "mcp_url": mcp_resource()})
+
+
+@app.get("/api/mcp/grants")
+def list_mcp_grants(request: Request):
+    if (err := need_owner(request)):
+        return err
+    return jresp(oauth.listing())
+
+
+@app.delete("/api/mcp/grants/{grant_id}")
+def delete_mcp_grant(request: Request, grant_id: str):
+    if (err := need_owner(request)):
+        return err
+    if not oauth.revoke(grant_id):
+        return jresp({"error": "找不到這個連線授權"}, 404)
+    return jresp({"ok": True, "deleted": grant_id})
+
+
+@app.get("/.well-known/oauth-protected-resource")
+@app.get("/.well-known/oauth-protected-resource/mcp")
+def protected_resource_metadata():
+    base = mcp_base()
+    return JSONResponse({
+        "resource": base + "/mcp",
+        "authorization_servers": [base],
+        "bearer_methods_supported": ["header"],
+        "scopes_supported": [mcpoauth.SCOPE],
+        "resource_name": "旅程夥伴",
+    })
+
+
+@app.get("/.well-known/oauth-authorization-server")
+@app.get("/.well-known/oauth-authorization-server/mcp")
+def authorization_server_metadata():
+    base = mcp_base()
+    return JSONResponse({
+        "issuer": base,
+        "authorization_endpoint": base + "/oauth/authorize",
+        "token_endpoint": base + "/oauth/token",
+        "registration_endpoint": base + "/oauth/register",
+        "response_types_supported": ["code"],
+        "grant_types_supported": ["authorization_code", "refresh_token"],
+        "code_challenge_methods_supported": ["S256"],
+        "token_endpoint_auth_methods_supported": ["none"],
+        "scopes_supported": [mcpoauth.SCOPE],
+        "authorization_response_iss_parameter_supported": True,
+    })
+
+
+@app.post("/oauth/register")
+async def oauth_register(request: Request):
+    key = client_ip(request)
+    if not _register_throttle.allow(key):
+        return JSONResponse({"error": "slow_down"}, status_code=429, headers={"Cache-Control": "no-store"})
+    _register_throttle.record(key)
+    try:
+        meta = json.loads(await request.body())
+    except Exception:
+        return _oauth_error_resp(mcpoauth.OAuthError("invalid_client_metadata", "body must be JSON"))
+    try:
+        rec = oauth.register(meta)
+    except mcpoauth.OAuthError as exc:
+        return _oauth_error_resp(exc)
+    return JSONResponse(rec, status_code=201, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/oauth/authorize")
+def oauth_authorize_get(request: Request):
+    p = {k: request.query_params.get(k, "") for k in AUTHZ_FIELDS}
+    client, err = _authz_validate(p)
+    if err:
+        return err
+    return _render_consent(client, p)
+
+
+@app.post("/oauth/authorize")
+async def oauth_authorize_post(request: Request):
+    key = client_ip(request)
+    if not _authz_fail_throttle.allow(key):
+        return _authz_page("請稍後再試", "<h1>嘗試太多次，請十分鐘後再試</h1>", 429)
+    form = urllib.parse.parse_qs((await request.body()).decode("utf-8", "replace"))
+    p = {k: (form.get(k) or [""])[0] for k in AUTHZ_FIELDS}
+    client, err = _authz_validate(request_params := p)
+    if err:
+        return err
+    setup_code = (form.get("code") or [""])[0]
+    person = oauth.consume_setup_code(setup_code)
+    if person is None:
+        _authz_fail_throttle.record(key)
+        return _render_consent(client, p, error_msg="連線碼錯誤或已過期", status=400)
+    code = oauth.issue_code(
+        request_params["client_id"], request_params["redirect_uri"],
+        request_params["code_challenge"], mcp_resource(), person,
+    )
+    q = {"code": code, "iss": mcp_base()}
+    if p.get("state"):
+        q["state"] = p["state"]
+    sep = "&" if "?" in p["redirect_uri"] else "?"
+    return RedirectResponse(p["redirect_uri"] + sep + urllib.parse.urlencode(q), status_code=303)
+
+
+@app.post("/oauth/token")
+async def oauth_token(request: Request):
+    key = client_ip(request)
+    if not _token_throttle.allow(key):
+        return JSONResponse({"error": "slow_down"}, status_code=429, headers={"Cache-Control": "no-store"})
+    form = urllib.parse.parse_qs((await request.body()).decode("utf-8", "replace"))
+    f = {k: v[0] for k, v in form.items() if v}
+    resource = (f.get("resource") or "").rstrip("/")
+    if resource and resource != mcp_resource():
+        return _oauth_error_resp(mcpoauth.OAuthError("invalid_target", "unknown resource"))
+    try:
+        grant_type = f.get("grant_type")
+        if grant_type == "authorization_code":
+            out = oauth.redeem_code(
+                f.get("code", ""), f.get("client_id", ""),
+                f.get("redirect_uri", ""), f.get("code_verifier", ""),
+                resource,
+            )
+        elif grant_type == "refresh_token":
+            out = oauth.refresh(f.get("refresh_token", ""), f.get("client_id", ""), resource)
+        else:
+            raise mcpoauth.OAuthError("unsupported_grant_type")
+    except mcpoauth.OAuthError as exc:
+        _token_throttle.record(key)
+        return _oauth_error_resp(exc)
+    return JSONResponse(out, headers={"Cache-Control": "no-store", "Pragma": "no-cache"})
+
+
+@app.post("/mcp")
+async def mcp_post(request: Request):
+    origin = request.headers.get("origin")
+    if origin and origin.rstrip("/").lower() != mcp_base():
+        return JSONResponse({"error": "origin not allowed"}, status_code=403)
+    auth = request.headers.get("authorization", "")
+    if not auth.startswith("Bearer "):
+        return _mcp_unauthorized()
+    presented = auth[7:].strip()
+    grant = oauth.verify_access(presented)
+    if not grant or grant.get("resource") != mcp_resource():
+        return _mcp_unauthorized("invalid_token")
+    try:
+        msg = json.loads(await request.body())
+    except Exception:
+        return JSONResponse(mcp.rpc_error(None, -32700, "parse error"), status_code=400)
+    person = str(grant.get("person") or "")
+    if isinstance(msg, list):
+        if not msg:
+            return JSONResponse(mcp.rpc_error(None, -32600, "empty batch"), status_code=400)
+        replies = [r for r in (mcp_server.handle(m, person) for m in msg) if r is not None]
+        return JSONResponse(replies) if replies else Response(status_code=202)
+    reply = mcp_server.handle(msg, person)
+    if reply is None:
+        return Response(status_code=202)
+    return JSONResponse(reply)
+
+
+@app.get("/mcp")
+@app.delete("/mcp")
+def mcp_other():
+    return Response(status_code=405, headers={"Allow": "POST"})
+
+
 # ------------------------------------------------------------------ attachments
 
 @app.post("/api/events/{event_id}/attachments")
 async def upload_attachment(request: Request, event_id: int, file: UploadFile = File(...)):
-    if (err := need_editor(request)):
+    if (err := need_owner(request)):
         return err
     ext = pathlib.Path(file.filename or "").suffix.lower()
     if ext not in ALLOWED_EXT:
@@ -792,7 +1447,7 @@ async def upload_attachment(request: Request, event_id: int, file: UploadFile = 
 
 @app.delete("/api/attachments/{att_id}")
 def delete_attachment(request: Request, att_id: int):
-    if (err := need_editor(request)):
+    if (err := need_owner(request)):
         return err
     con = db.connect()
     try:

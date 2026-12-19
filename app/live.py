@@ -234,6 +234,8 @@ _lock = threading.Lock()
 _trains: dict[int, dict] = {}
 _days: dict[str, dict] = {}
 _warnings: dict[str, list] = {}
+_alarms_ts: int = 0
+_alarms_dates: set[str] = set()
 
 
 def snapshot() -> dict:
@@ -244,11 +246,20 @@ def snapshot() -> dict:
                             "warnings": {k: [dict(w) for w in v] for k, v in _warnings.items()}}}
 
 
+def alarms_meta() -> tuple[int, set[str]]:
+    """Last successful MeteoAlarm poll timestamp and covered dates."""
+    with _lock:
+        return _alarms_ts, set(_alarms_dates)
+
+
 def reset() -> None:
+    global _alarms_ts
     with _lock:
         _trains.clear()
         _days.clear()
         _warnings.clear()
+        _alarms_ts = 0
+        _alarms_dates.clear()
 
 
 # ----------------------------------------------------------------- poller
@@ -323,9 +334,13 @@ def poll_alarms(today: datetime.date, tz) -> int:
         log.warning("meteoalarm poll failed: %s", ex)
         return 300
     found = {d: w for d, m in dates.items() if (w := warnings_for_date(entries, d, m, tz))}
+    global _alarms_ts
     with _lock:
         _warnings.clear()
         _warnings.update(found)
+        _alarms_ts = int(time.time())
+        _alarms_dates.clear()
+        _alarms_dates.update(dates.keys())
     return ALARM_POLL_S
 
 

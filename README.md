@@ -249,6 +249,43 @@ short and numeric by design; it is not meant to stand alone on the open internet
 as the real boundary. Rate limiting uses a 10-minute sliding window: 10 failures per IP, with a much higher
 global backstop of 400, so one attacker cannot lock every editor out by burning the shared counter.
 
+## MCP connector
+
+TripCompanion can expose a read-only MCP server (plus `propose_change`) in the same process for
+claude.ai custom connectors. Family members authenticate through OAuth 2.1 with PKCE (S256) using
+single-use setup codes minted by the owner; direct edits remain owner-only and non-owners submit
+edit proposals.
+
+### Environment variables
+
+- `TRIPCOMPANION_OWNER_LABELS`: comma-separated `X-HGN-Gate` labels allowed to edit directly,
+  approve/reject proposals, and manage MCP setup codes/grants. Valid PIN cookie sessions are always
+  treated as owner. When unset or empty, every authenticated user has owner privileges (a warning
+  is logged at startup).
+- `TRIPCOMPANION_MCP_HOST`: public hostname serving `/mcp` and OAuth endpoints (for example
+  `trip-mcp.example.com`). When unset, all MCP and OAuth routes return 404.
+- `TRIPCOMPANION_PUBLIC_HOST`: main web app hostname used for `card_url` links returned by MCP tools
+  (default: `trip.hydr0negnetwork.de`).
+
+### Setup-code flow
+
+1. On the main host, an owner calls `POST /api/mcp/setup-code` with `{"person": "媽媽"}` to mint an
+   8-character single-use setup code (15-minute expiry, stored hashed in `data/mcpoauth.json`, max 5
+   live codes).
+2. The family member adds `https://<TRIPCOMPANION_MCP_HOST>/mcp` as a custom connector in claude.ai.
+3. claude.ai discovers RFC 9728/8414 metadata, registers via `/oauth/register`, and opens
+   `/oauth/authorize`, where the user enters the setup code and clicks Allow.
+4. Tokens are hashed on disk in `data/mcpoauth.json` (`tca_` access tokens: 1 hour; `tcr_` refresh
+   tokens: 90 days sliding, not rotated). Owners inspect and revoke grants via `GET /api/mcp/grants`
+   and `DELETE /api/mcp/grants/{id}`.
+
+### Security boundary
+
+The MCP hostname is exposed without the passkey gate, so host isolation middleware enforces a strict
+split: on `TRIPCOMPANION_MCP_HOST`, only `/mcp`, `/.well-known/oauth-*`, `/oauth/register`,
+`/oauth/authorize`, and `/oauth/token` are served, and `X-HGN-Gate` and PIN cookies are ignored.
+On any other host, those MCP/OAuth paths return 404.
+
 ## Repo layout
 
 ```
