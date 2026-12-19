@@ -17,6 +17,7 @@
 
   var state = { events: [], nightPrep: [], stale: false, liveAt: 0, rev: -1, editing: false, nowTs: 0, fetchedAt: 0,
                 clockLabel: "", tzChoices: [], tripTz: "", gate: false,
+                owner: false, user: "", pendingProposals: 0,
                 live: { trains: {}, weather: { days: {}, warnings: {} } } };
   var PEEK = 8;                 // 焦點卡離頂欄的距離（px）。原本是 64，讓前一張露臉；那條被壓暗的殘影擋視線，已拿掉
   var focusEventId = null;      // 停在錨線上的那張 — 只換高亮，不動版面
@@ -35,6 +36,9 @@
   var lastNowId = null;         // 上一次時間軸算出來的「現在」是哪張
   var lastRenderKey = "";
   var pendingScrollToNow = true;
+  var pendingDeepLinkId = parseDeepLinkId(location.hash);
+  var highlightTimer = null;
+  var modalGen = 0;
 
   var $timeline = document.getElementById("timeline");
   var $dayNow = document.getElementById("dayNow");
@@ -43,6 +47,10 @@
   var $esBtn = document.getElementById("esBtn");
   var $homeBtn = document.getElementById("homeBtn");
   var $navBtn = document.getElementById("navBtn");
+  var $pendingBtn = document.getElementById("pendingBtn");
+  var $editToggle = document.getElementById("editToggle");
+  var $mcpBtn = document.getElementById("mcpBtn");
+  var $myPropBtn = document.getElementById("myPropBtn");
   var $modal = document.getElementById("modal");
   var $modalTitle = document.getElementById("modalTitle");
   var $modalBody = document.getElementById("modalBody");
@@ -55,9 +63,44 @@
     if (text != null) n.textContent = text;
     return n;
   }
+  var OFFLINE_MSG = "現在離線，連上網路再送出";
   /* 編輯模式用：沒有 status ＝ 根本沒連上伺服器（瀏覽器丟的是英文原文），其他才是伺服器自己的訊息 */
   function failMsg(err) {
     return err && err.status ? err.message : "沒網路，沒完成。有訊號再試一次";
+  }
+  function netFailMsg(err) {
+    return err && err.status ? err.message : OFFLINE_MSG;
+  }
+  function checkOnline(errEl) {
+    if (navigator.onLine === false) {
+      if (errEl) errEl.textContent = OFFLINE_MSG;
+      else toast(OFFLINE_MSG);
+      return false;
+    }
+    return true;
+  }
+  function parseDeepLinkId(hashStr) {
+    var m = /^#ev=(\d+)$/.exec(hashStr || "");
+    if (!m) return null;
+    var id = parseInt(m[1], 10);
+    return isNaN(id) ? null : id;
+  }
+  function clearDeepLinkHash() {
+    if (location.hash && parseDeepLinkId(location.hash) !== null) {
+      history.replaceState(null, "", location.pathname + location.search);
+    }
+  }
+  function madridStamp(val) {
+    if (val == null || val === "") return "";
+    var d = typeof val === "number" ? new Date(val > 1e12 ? val : val * 1000) : new Date(val);
+    if (isNaN(d.getTime())) return String(val);
+    try {
+      var p = {};
+      new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Madrid", month: "2-digit", day: "2-digit",
+        hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
+        .formatToParts(d).forEach(function (x) { p[x.type] = x.value; });
+      return p.month + "/" + p.day + " " + p.hour + ":" + p.minute;
+    } catch (err) { return String(val); }
   }
   function api(path, opts) {
     opts = opts || {};
@@ -78,7 +121,7 @@
           // Clear the saved trip data, leave for the login page and stop this call chain here.
           if (r.status === 401 && d && d.error === "login_required") {
             clearSaved();
-            location.replace("/_hgn/login?next=" + encodeURIComponent(location.pathname + location.search));
+            location.replace("/_hgn/login?next=" + encodeURIComponent(location.pathname + location.search + location.hash));
             return new Promise(function () {});
           }
           var er = new Error(d.error || ("HTTP " + r.status));
@@ -663,7 +706,8 @@
       }
       body.appendChild(eo);
     }
-    if (state.editing) body.appendChild(adminRow(e, neighbours));
+    if (state.owner && state.editing) body.appendChild(adminRow(e, neighbours));
+    else if (!state.owner) body.appendChild(proposeRow(e));
     foldIn.appendChild(body);
     if (neighbours.evening) {
       var later = laterBlock(neighbours.evening);
@@ -674,11 +718,28 @@
   }
 
   var ES_CATS = ["transport", "sight", "meal", "hotel"];   // 這幾類的卡片有「西文」按鈕
+  function proposeRow(e) {
+    var row = el("div", "prop-row");
+    var btn = el("button", "mini prop-btn", "建議修改");
+    btn.type = "button";
+    btn.addEventListener("click", function (ev) {
+      ev.stopPropagation();
+      if (!checkOnline()) return;
+      openEventForm(e, { proposal: true, action: "update" });
+    });
+    row.appendChild(btn);
+    return row;
+  }
+
   function adminRow(e, nb) {
     var row = el("div", "admin-row");
     var edit = el("button", "mini", "✏ 編輯");
     edit.type = "button";
-    edit.addEventListener("click", function (ev) { ev.stopPropagation(); openEventForm(e); });
+    edit.addEventListener("click", function (ev) {
+      ev.stopPropagation();
+      if (!checkOnline()) return;
+      openEventForm(e);
+    });
     row.appendChild(edit);
 
     var up = el("button", "mini", "▲ 上移");
@@ -696,6 +757,7 @@
     var del = el("button", "mini danger", "🗑 刪除");
     del.type = "button";
     del.addEventListener("click", function () {
+      if (!checkOnline()) return;
       if (!confirm("確定刪除「" + e.title + "」？連同它的票券檔案一起刪掉。")) return;
       api("/api/events/" + e.id, { method: "DELETE" })
         .then(function () { toast("已刪除"); refresh(true); })
@@ -706,6 +768,7 @@
   }
 
   function setOrder(firstId, secondId) {   // firstId 會排在 secondId 前面
+    if (!checkOnline()) return;
     api("/api/events/reorder", { json: { ids: [firstId, secondId] } })
       .then(function () { refresh(true); })
       .catch(function (err) { toast(failMsg(err)); });
@@ -716,7 +779,7 @@
     var now = nowTs();
     var f = focusInfo(events, now);
     var evening = eveningInfo(events, f, now);
-    var base = [state.rev, f.idx, f.kind, state.editing, evening ? evening.word : "",
+    var base = [state.rev, f.idx, f.kind, state.owner, state.editing, evening ? evening.word : "",
                 dateIn(now, state.tripTz)].join("|");   // 日期一換，「今天要用的票」就換一張
     var key = base + "#" + liveSig(now);
     if (key === lastRenderKey && !pendingScrollToNow) return;
@@ -730,11 +793,22 @@
     focusCard = expandedCard = null;
     var frag = document.createDocumentFragment();
 
-    if (state.editing) {
+    if (state.owner && state.editing) {
       var add = el("button", "add-here", "＋ 新增事件");
       add.type = "button";
-      add.addEventListener("click", function () { openEventForm(null); });
+      add.addEventListener("click", function () {
+        if (!checkOnline()) return;
+        openEventForm(null);
+      });
       frag.appendChild(add);
+    } else if (!state.owner) {
+      var propAdd = el("button", "add-here prop-add", "＋ 建議新增行程");
+      propAdd.type = "button";
+      propAdd.addEventListener("click", function () {
+        if (!checkOnline()) return;
+        openEventForm(null, { proposal: true, action: "create" });
+      });
+      frag.appendChild(propAdd);
     }
     if (!events.length) {
       frag.appendChild(el("div", "trip-end", "還沒有任何行程。"));
@@ -766,12 +840,24 @@
     fitNotes();     // 在算捲動位置之前：它只會改到焦點卡自己的高度
 
     var nowId = events[f.idx] ? events[f.idx].id : null;
-    if (pendingScrollToNow) { focusEventId = expandedEventId = nowId; }
+    var dlId = null;
+    if (pendingScrollToNow) {
+      dlId = pendingDeepLinkId;
+      pendingDeepLinkId = null;
+      if (dlId != null) clearDeepLinkHash();
+      focusEventId = expandedEventId = (dlId != null && cardById(dlId)) ? dlId : nowId;
+    }
     reattachState();
     setupObserver();
     if (pendingScrollToNow) {
       pendingScrollToNow = false;
-      scrollToNow(false);
+      var dlCard = dlId != null ? cardById(dlId) : null;
+      if (dlCard) {
+        jumpToCard(dlCard);
+        highlightCard(dlCard);
+      } else {
+        scrollToNow(false);
+      }
     } else if (followingNow) {
       // 使用者本來就停在「現在」這張上 → 時間推進時帶著他一起走
       scrollToNow(nowId !== lastNowId);
@@ -781,6 +867,27 @@
     lastNowId = nowId;
     buildRail(events, events[f.idx]);
     updateFab();
+  }
+
+  function highlightCard(card) {
+    if (!card) return;
+    var prev = $timeline.querySelectorAll(".card.deeplink-hi");
+    for (var i = 0; i < prev.length; i++) prev[i].classList.remove("deeplink-hi");
+    card.classList.add("deeplink-hi");
+    clearTimeout(highlightTimer);
+    highlightTimer = setTimeout(function () {
+      card.classList.remove("deeplink-hi");
+    }, 2000);
+  }
+  function openDeepLink(id) {
+    clearDeepLinkHash();
+    if (id == null) return false;
+    var card = cardById(id);
+    if (!card) return false;
+    if (!$modal.hidden) closeModal();
+    jumpToCard(card);
+    highlightCard(card);
+    return true;
   }
 
   function cardById(id) {
@@ -1248,6 +1355,13 @@
      只存在裝置上；401（沒解鎖／PIN 換了）一律清掉，不會拿舊資料給一個被鎖住的裝置看。
      寫入照舊要連線（沒有離線寫入佇列）。 */
   var STORE_KEY = "tc_state_v1";
+  var OWNER_KEY = "tc_owner";
+  function saveOwner(v) {
+    try { localStorage.setItem(OWNER_KEY, v ? "1" : "0"); } catch (e) { /* 滿了或被擋：略過 */ }
+  }
+  function loadOwner() {
+    try { return localStorage.getItem(OWNER_KEY) === "1"; } catch (e) { return false; }
+  }
   function saveState(d, t) {
     try { localStorage.setItem(STORE_KEY, JSON.stringify({ t: t, d: d })); } catch (e) { /* 滿了或被擋：略過 */ }
   }
@@ -1257,7 +1371,10 @@
       return s && s.d && s.d.events && s.t ? s : null;
     } catch (e) { return null; }
   }
-  function clearSaved() { try { localStorage.removeItem(STORE_KEY); } catch (e) { /* ignore */ } }
+  function clearSaved() {
+    try { localStorage.removeItem(STORE_KEY); } catch (e) { /* ignore */ }
+    try { localStorage.removeItem(OWNER_KEY); } catch (e) { /* ignore */ }
+  }
 
   /* 「昨天 21:14」：今天／昨天不寫日期（人在國外對這兩個詞最有感），前天以上才寫 12/28 21:14 */
   function relTime(ts) {
@@ -1299,9 +1416,11 @@
     state.tzChoices = d.tz_choices || [];
     state.nightPrep = d.night_prep || [];
     state.tripTz = d.trip_tz || "";
+    state.pendingProposals = typeof d.pending_proposals === "number" ? d.pending_proposals : 0;
     state.live = d.live || { trains: {}, weather: { days: {}, warnings: {} } };
     // 伺服器給的旅程時區牆上時間與 UTC 的差，用來在本機推進時鐘
     state.tzOffsetSec = tripTzOffset(d.now_ts, d.now_label);
+    updateRoleUi();
     if (force) lastRenderKey = "";
     render();
     tickClock();
@@ -1314,12 +1433,35 @@
     try { last = +sessionStorage.getItem(key) || 0; } catch (e) { /* 無痕模式 */ }
     if (Date.now() - last < 60000) { toast("登入沒成功，請把 app 關掉再開一次"); return; }
     try { sessionStorage.setItem(key, String(Date.now())); } catch (e) { /* 無痕模式 */ }
-    location.replace("/_hgn/login?next=" + encodeURIComponent(location.pathname + location.search));
+    location.replace("/_hgn/login?next=" + encodeURIComponent(location.pathname + location.search + location.hash));
+  }
+
+  function updateRoleUi() {
+    var h0 = headerBottom();
+    var isOwner = !!state.owner;
+    $editToggle.hidden = !isOwner;
+    $editToggle.textContent = state.editing ? "結束編輯" : "編輯";
+    $editToggle.classList.toggle("on", isOwner && state.editing);
+    $mcpBtn.hidden = !isOwner;
+    $pendingBtn.hidden = !(isOwner && state.pendingProposals > 0);
+    if (state.pendingProposals > 0) $pendingBtn.textContent = "待審 " + state.pendingProposals;
+    $myPropBtn.hidden = isOwner;
+    if (headerBottom() !== h0) { applyScrollPadding(); setupObserver(); }
   }
 
   function syncAuth() {
     return api("/api/auth").then(function (d) {
+      var prevOwner = state.owner;
       state.gate = !!(d && d.gate);
+      state.owner = !!(d && d.owner);
+      state.user = (d && d.user) || "";
+      saveOwner(state.owner);
+      if (!state.owner && state.editing) state.editing = false;
+      updateRoleUi();
+      if (state.owner !== prevOwner) {
+        lastRenderKey = "";
+        if (state.events.length) render();
+      }
     }).catch(function () { /* 沒網路時保留現狀 */ });
   }
 
@@ -1363,6 +1505,7 @@
 
   // ------------------------------------------------------------------ 編輯
   function openModal(title) {
+    modalGen++;
     overviewOpen = false;
     esShown = null;
     $modal.classList.remove("overview", "driver");
@@ -1375,6 +1518,7 @@
     return $modalBody;
   }
   function closeModal() {
+    modalGen++;
     overviewOpen = false;
     esShown = null;
     $modal.classList.remove("overview", "driver");
@@ -2090,8 +2234,41 @@
     return l;
   }
 
-  function openEventForm(ev) {
-    var body = openModal(ev ? "編輯事件" : "新增事件");
+  var EVENT_FIELDS = [
+    ["title", "標題"],
+    ["category", "分類"],
+    ["start_at", "開始時間"],
+    ["end_at", "結束時間"],
+    ["tz", "時區"],
+    ["city", "城市"],
+    ["location", "地點"],
+    ["code", "訂位／訂單代號"],
+    ["warning", "注意事項"],
+    ["leave_at", "出門時間"],
+    ["travel_note", "交通方式與時間"],
+    ["notes", "備註"],
+    ["hint", "小提示"],
+    ["eve", "前一晚要準備"]
+  ];
+  var FIELD_LABEL = {};
+  EVENT_FIELDS.forEach(function (x) { FIELD_LABEL[x[0]] = x[1]; });
+  var PROP_ACTION = { create: "新增", update: "修改", delete: "刪除" };
+  var PROP_STATUS = { pending: "待審", approved: "已核准", rejected: "已退回" };
+
+  function fmtFieldVal(key, val) {
+    if (val == null || val === "") return "（空）";
+    if (key === "category" && CAT[val]) return CAT[val].icon + " " + CAT[val].label;
+    if ((key === "start_at" || key === "end_at") && typeof val === "string") return val.replace("T", " ");
+    return String(val);
+  }
+
+  function openEventForm(ev, opts) {
+    var isProposal = !!(opts && opts.proposal);
+    var propAction = isProposal ? (opts.action || (ev ? "update" : "create")) : null;
+    var modalTitle = isProposal
+      ? (propAction === "create" ? "建議新增行程" : "建議修改")
+      : (ev ? "編輯事件" : "新增事件");
+    var body = openModal(modalTitle);
     var form = el("form");
     form.appendChild(field("標題 *", "title", ev && ev.title, "text"));
     form.appendChild(field("分類", "category", ev ? ev.category : "sight", "select", [
@@ -2126,17 +2303,48 @@
       "hint", ev && ev.hint, "textarea"));
     form.appendChild(field("🌙 前一晚要準備（前一天晚上的明日預告會列出）",
       "eve", ev && ev.eve, "textarea"));
+    if (isProposal) {
+      form.appendChild(field("原因（選填）", "reason", "", "textarea"));
+    }
     var err = el("div", "err");
     form.appendChild(err);
-    var save = el("button", "btn", "儲存");
+    var save = el("button", "btn", isProposal ? "送出建議" : "儲存");
     save.type = "submit";
     form.appendChild(save);
 
     form.addEventListener("submit", function (e) {
       e.preventDefault();
+      err.textContent = "";
+      if (!checkOnline(err)) return;
       var d = {};
-      ["title", "category", "start_at", "end_at", "tz", "city", "location", "code",
-       "warning", "notes", "hint", "eve", "leave_at", "travel_note"].forEach(function (k) { d[k] = form.elements[k].value; });
+      EVENT_FIELDS.forEach(function (pair) {
+        var k = pair[0];
+        d[k] = form.elements[k].value;
+      });
+      if (isProposal) {
+        var reason = form.elements.reason ? form.elements.reason.value.trim() : "";
+        var payload = { action: propAction };
+        if (propAction === "update" && ev) {
+          var changed = {};
+          var count = 0;
+          EVENT_FIELDS.forEach(function (pair) {
+            var k = pair[0];
+            var oldV = ev[k] == null ? "" : String(ev[k]);
+            if (String(d[k]) !== oldV) { changed[k] = d[k]; count++; }
+          });
+          if (!count) { err.textContent = "還沒有修改任何欄位"; return; }
+          payload.event_id = ev.id;
+          payload.fields = changed;
+        } else {
+          payload.fields = d;
+        }
+        if (reason) payload.reason = reason;
+        save.disabled = true;
+        api("/api/proposals", { json: payload })
+          .then(function () { closeModal(); toast("已送出，等管理者核准"); })
+          .catch(function (x) { err.textContent = netFailMsg(x); save.disabled = false; });
+        return;
+      }
       save.disabled = true;
       var p = ev ? api("/api/events/" + ev.id, { method: "PUT", json: d })
                  : api("/api/events", { json: d });
@@ -2145,7 +2353,338 @@
     });
     body.appendChild(form);
 
-    if (ev) body.appendChild(attachmentPanel(ev));
+    if (isProposal && propAction === "update" && ev) {
+      var delProp = el("button", "prop-del-btn", "建議刪除這個行程");
+      delProp.type = "button";
+      delProp.addEventListener("click", function () {
+        err.textContent = "";
+        if (!checkOnline(err)) return;
+        if (!confirm("確定要建議刪除「" + ev.title + "」嗎？")) return;
+        var reason = form.elements.reason ? form.elements.reason.value.trim() : "";
+        var payload = { action: "delete", event_id: ev.id };
+        if (reason) payload.reason = reason;
+        delProp.disabled = true;
+        api("/api/proposals", { json: payload })
+          .then(function () { closeModal(); toast("已送出，等管理者核准"); })
+          .catch(function (x) { err.textContent = netFailMsg(x); delProp.disabled = false; });
+      });
+      body.appendChild(delProp);
+    }
+
+    if (!isProposal && ev) body.appendChild(attachmentPanel(ev));
+  }
+
+  function buildProposalDiff(p) {
+    var box = el("div", "prop-diff");
+    var fields = p.fields || {};
+    var before = p.before || {};
+    var orderedKeys = [];
+    EVENT_FIELDS.forEach(function (pair) {
+      if (Object.prototype.hasOwnProperty.call(fields, pair[0])) orderedKeys.push(pair[0]);
+    });
+    Object.keys(fields).forEach(function (k) {
+      if (orderedKeys.indexOf(k) < 0) orderedKeys.push(k);
+    });
+    if (p.action === "delete") {
+      var evLabel = (p.event_title || before.title || "（行程）");
+      var evTime = (p.event_start_at || before.start_at || "");
+      var r = el("div", "prop-diff-row");
+      r.appendChild(el("span", "prop-diff-k", "刪除行程："));
+      r.appendChild(el("span", "prop-diff-new", evLabel + (evTime ? "（" + String(evTime).replace("T", " ") + "）" : "")));
+      box.appendChild(r);
+      return box;
+    }
+    var added = 0;
+    orderedKeys.forEach(function (k) {
+      var val = fields[k];
+      if (p.action === "create" && (val == null || val === "")) return;
+      var row = el("div", "prop-diff-row");
+      row.appendChild(el("span", "prop-diff-k", (FIELD_LABEL[k] || k) + "："));
+      if (p.action === "update") {
+        row.appendChild(el("span", "prop-diff-old", fmtFieldVal(k, before[k])));
+        row.appendChild(el("span", "prop-diff-arr", "→"));
+      }
+      row.appendChild(el("span", "prop-diff-new", fmtFieldVal(k, val)));
+      box.appendChild(row);
+      added++;
+    });
+    if (!added) box.appendChild(el("div", "prop-diff-row", "（無欄位內容）"));
+    return box;
+  }
+
+  function renderProposalItem(p, isReview, onReload) {
+    var item = el("div", "prop-item prop-" + (p.status || "pending"));
+    var head = el("div", "prop-head");
+    var actCls = p.action === "create" || p.action === "update" || p.action === "delete" ? " " + p.action : "";
+    head.appendChild(el("span", "prop-act" + actCls, PROP_ACTION[p.action] || p.action));
+    if (!isReview) {
+      var st = p.status || "pending";
+      head.appendChild(el("span", "prop-st " + st, PROP_STATUS[st] || st));
+    }
+    if (isReview && p.author) {
+      head.appendChild(el("span", "prop-author", p.author + (p.source === "mcp" ? "（Claude）" : "")));
+    } else if (p.source === "mcp") {
+      head.appendChild(el("span", "prop-author", "Claude"));
+    }
+    head.appendChild(el("span", "prop-time", madridStamp(p.created_at)));
+    item.appendChild(head);
+
+    var title = p.event_title || (p.fields && p.fields.title) || (p.before && p.before.title) || "（未命名行程）";
+    var startAt = p.event_start_at || (p.fields && p.fields.start_at) || (p.before && p.before.start_at) || "";
+    item.appendChild(el("div", "prop-ev", title));
+    if (startAt) item.appendChild(el("div", "prop-ev-dt", String(startAt).replace("T", " ")));
+
+    item.appendChild(buildProposalDiff(p));
+    if (p.reason) item.appendChild(el("div", "prop-reason", "原因：" + p.reason));
+    if (p.note) item.appendChild(el("div", "prop-note", "退回原因：" + p.note));
+    if (!isReview && p.decided_at) {
+      item.appendChild(el("div", "prop-reason", "審核時間：" + madridStamp(p.decided_at)));
+    }
+
+    if (isReview && p.status === "pending") {
+      var itemErr = el("div", "err");
+      var btns = el("div", "prop-actions");
+      var okBtn = el("button", "btn approve", "核准");
+      okBtn.type = "button";
+      var noBtn = el("button", "btn reject", "退回");
+      noBtn.type = "button";
+      btns.appendChild(okBtn);
+      btns.appendChild(noBtn);
+
+      var rejBox = el("div", "prop-reject-box");
+      rejBox.hidden = true;
+      var rejInput = el("input");
+      rejInput.type = "text";
+      rejInput.placeholder = "退回原因（選填）";
+      var rejBtns = el("div", "prop-reject-btns");
+      var rejSend = el("button", "btn reject", "確定退回");
+      rejSend.type = "button";
+      var rejCancel = el("button", "btn ghost", "取消");
+      rejCancel.type = "button";
+      rejBtns.appendChild(rejSend);
+      rejBtns.appendChild(rejCancel);
+      rejBox.appendChild(rejInput);
+      rejBox.appendChild(rejBtns);
+
+      okBtn.addEventListener("click", function () {
+        itemErr.textContent = "";
+        if (!checkOnline(itemErr)) return;
+        okBtn.disabled = noBtn.disabled = true;
+        api("/api/proposals/" + p.id + "/approve", { method: "POST", json: {} })
+          .then(function () { toast("已核准"); refresh(true); onReload(); })
+          .catch(function (x) {
+            if (x && x.status === 409) { toast(netFailMsg(x)); if (onReload) onReload(); return; }
+            itemErr.textContent = netFailMsg(x);
+            okBtn.disabled = noBtn.disabled = false;
+          });
+      });
+      noBtn.addEventListener("click", function () {
+        itemErr.textContent = "";
+        if (!checkOnline(itemErr)) return;
+        rejBox.hidden = false;
+        rejInput.focus();
+      });
+      rejCancel.addEventListener("click", function () {
+        rejBox.hidden = true;
+        rejInput.value = "";
+      });
+      rejSend.addEventListener("click", function () {
+        itemErr.textContent = "";
+        if (!checkOnline(itemErr)) return;
+        var note = rejInput.value.trim();
+        var body = note ? { note: note } : {};
+        okBtn.disabled = noBtn.disabled = rejSend.disabled = rejCancel.disabled = true;
+        api("/api/proposals/" + p.id + "/reject", { method: "POST", json: body })
+          .then(function () { toast("已退回"); refresh(true); onReload(); })
+          .catch(function (x) {
+            if (x && x.status === 409) { toast(netFailMsg(x)); if (onReload) onReload(); return; }
+            itemErr.textContent = netFailMsg(x);
+            okBtn.disabled = noBtn.disabled = rejSend.disabled = rejCancel.disabled = false;
+          });
+      });
+
+      item.appendChild(itemErr);
+      item.appendChild(btns);
+      item.appendChild(rejBox);
+    }
+    return item;
+  }
+
+  function openPendingProposals() {
+    if (!state.owner) return;
+    if (!checkOnline()) return;
+    var body = openModal("待審建議");
+    var gen = modalGen;
+    function load() {
+      body.textContent = "";
+      body.appendChild(el("div", "prop-empty", "載入中…"));
+      api("/api/proposals?status=pending").then(function (list) {
+        if (gen !== modalGen) return;
+        body.textContent = "";
+        if (!list || !list.length) {
+          body.appendChild(el("div", "prop-empty", "目前沒有待審的建議。"));
+          state.pendingProposals = 0;
+          updateRoleUi();
+          return;
+        }
+        state.pendingProposals = list.length;
+        updateRoleUi();
+        list.forEach(function (p) { body.appendChild(renderProposalItem(p, true, load)); });
+      }).catch(function (x) {
+        if (gen !== modalGen) return;
+        body.textContent = "";
+        body.appendChild(el("div", "err", netFailMsg(x)));
+      });
+    }
+    load();
+  }
+
+  function openMyProposals() {
+    if (!checkOnline()) return;
+    var body = openModal("我的建議");
+    var gen = modalGen;
+    body.appendChild(el("div", "prop-empty", "載入中…"));
+    api("/api/proposals?status=all").then(function (list) {
+      if (gen !== modalGen) return;
+      body.textContent = "";
+      if (!list || !list.length) {
+        body.appendChild(el("div", "prop-empty", "目前沒有送出過建議。"));
+        return;
+      }
+      list.forEach(function (p) { body.appendChild(renderProposalItem(p, false, null)); });
+    }).catch(function (x) {
+      if (gen !== modalGen) return;
+      body.textContent = "";
+      body.appendChild(el("div", "err", netFailMsg(x)));
+    });
+  }
+
+  function copyText(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      return navigator.clipboard.writeText(text).then(function () { return true; }, fallback);
+    }
+    return fallback();
+    function fallback() {
+      var ta = el("textarea");
+      ta.value = text;
+      ta.style.cssText = "position:fixed;left:-9999px;top:0";
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      var ok = false;
+      try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
+      ta.remove();
+      return Promise.resolve(ok);
+    }
+  }
+
+  function openMcpModal() {
+    if (!state.owner) return;
+    if (!checkOnline()) return;
+    var body = openModal("Claude 連線");
+    var gen = modalGen;
+
+    var form = el("form");
+    var personField = field("給誰用", "person", "", "text");
+    personField.querySelector("input").placeholder = "例如：媽媽";
+    form.appendChild(personField);
+    var genErr = el("div", "err");
+    form.appendChild(genErr);
+    var genBtn = el("button", "btn", "產生連線碼");
+    genBtn.type = "submit";
+    form.appendChild(genBtn);
+    body.appendChild(form);
+
+    var result = el("div", "mcp-result");
+    result.hidden = true;
+    body.appendChild(result);
+
+    form.addEventListener("submit", function (e) {
+      e.preventDefault();
+      genErr.textContent = "";
+      if (!checkOnline(genErr)) return;
+      var person = form.elements.person.value.trim();
+      if (!person) { genErr.textContent = "請填寫要給誰用"; return; }
+      genBtn.disabled = true;
+      api("/api/mcp/setup-code", { json: { person: person } })
+        .then(function (d) {
+          if (gen !== modalGen) return;
+          result.textContent = "";
+          result.appendChild(el("div", "mcp-person", "給「" + (d.person || person) + "」的連線碼"));
+          result.appendChild(el("div", "mcp-code", d.code || ""));
+          if (d.expires_at) {
+            result.appendChild(el("div", "mcp-exp", "有效期限：" + madridStamp(d.expires_at)));
+          }
+          if (d.mcp_url) {
+            var urlRow = el("div", "mcp-url-row");
+            urlRow.appendChild(el("div", "mcp-url", d.mcp_url));
+            var cp = el("button", "mini mcp-copy", "複製網址");
+            cp.type = "button";
+            cp.addEventListener("click", function () {
+              copyText(d.mcp_url).then(function (ok) {
+                toast(ok ? "已複製網址" : "複製失敗，請手動選取");
+              });
+            });
+            urlRow.appendChild(cp);
+            result.appendChild(urlRow);
+          }
+          result.hidden = false;
+          genBtn.disabled = false;
+        })
+        .catch(function (x) {
+          if (gen !== modalGen) return;
+          genErr.textContent = netFailMsg(x);
+          genBtn.disabled = false;
+        });
+    });
+
+    var sec = el("div", "mcp-sec");
+    sec.appendChild(el("div", "row-label", "已授權的連線"));
+    var grantErr = el("div", "err");
+    sec.appendChild(grantErr);
+    var grantList = el("div");
+    sec.appendChild(grantList);
+    body.appendChild(sec);
+
+    function loadGrants() {
+      grantList.textContent = "";
+      grantList.appendChild(el("div", "prop-empty", "載入中…"));
+      api("/api/mcp/grants").then(function (list) {
+        if (gen !== modalGen) return;
+        grantList.textContent = "";
+        if (!list || !list.length) {
+          grantList.appendChild(el("div", "prop-empty", "目前沒有已授權的連線。"));
+          return;
+        }
+        list.forEach(function (g) {
+          var row = el("div", "mcp-grant");
+          var info = el("div", "mcp-grant-info");
+          info.appendChild(el("div", "mcp-grant-name", (g.person || "未命名") + (g.client_name ? "・" + g.client_name : "")));
+          var meta = "建立：" + (g.created_at ? madridStamp(g.created_at) : "—") +
+                     "　最近使用：" + (g.last_used ? madridStamp(g.last_used) : "尚未使用");
+          info.appendChild(el("div", "mcp-grant-meta", meta));
+          var rm = el("button", "mini danger mcp-revoke", "移除");
+          rm.type = "button";
+          rm.addEventListener("click", function () {
+            grantErr.textContent = "";
+            if (!checkOnline(grantErr)) return;
+            if (!confirm("確定移除「" + (g.person || g.client_name || "這個連線") + "」？")) return;
+            rm.disabled = true;
+            api("/api/mcp/grants/" + g.id, { method: "DELETE" })
+              .then(function () { toast("已移除"); loadGrants(); })
+              .catch(function (x) { grantErr.textContent = netFailMsg(x); rm.disabled = false; });
+          });
+          row.appendChild(info);
+          row.appendChild(rm);
+          grantList.appendChild(row);
+        });
+      }).catch(function (x) {
+        if (gen !== modalGen) return;
+        grantList.textContent = "";
+        grantErr.textContent = netFailMsg(x);
+      });
+    }
+    loadGrants();
   }
 
   function attachmentPanel(ev) {
@@ -2166,6 +2705,7 @@
       x.style.background = "none";
       x.style.border = "0";
       x.addEventListener("click", function () {
+        if (!checkOnline()) return;
         if (!confirm("刪除 " + f.name + "？")) return;
         api("/api/attachments/" + f.id, { method: "DELETE" })
           .then(function () { closeModal(); toast("附件已刪除"); refresh(true); })
@@ -2182,6 +2722,7 @@
     up.style.marginTop = ".6rem";
     up.addEventListener("change", function () {
       if (!up.files.length) return;
+      if (!checkOnline()) { up.value = ""; return; }
       var fd = new FormData();
       fd.append("file", up.files[0]);
       api("/api/events/" + ev.id + "/attachments", { method: "POST", body: fd })
@@ -2192,8 +2733,27 @@
     return box;
   }
 
-  /* 頂欄的「編輯」按鈕 2026-12-13 拿掉了（行程一律由 agent 透過 API 改）。state.editing 永遠是 false，
-     編輯表單的程式碼留著不用；要恢復就把按鈕和它的 click 加回來。 */
+  // 管理者專用：切換本機的編輯介面，免得看行程時誤觸刪除
+  $editToggle.addEventListener("click", function () {
+    if (!state.owner) return;
+    state.editing = !state.editing;
+    $editToggle.textContent = state.editing ? "結束編輯" : "編輯";
+    $editToggle.classList.toggle("on", state.editing);
+    lastRenderKey = "";
+    render();
+  });
+  $pendingBtn.addEventListener("click", openPendingProposals);
+  $mcpBtn.addEventListener("click", openMcpModal);
+  $myPropBtn.addEventListener("click", openMyProposals);
+  window.addEventListener("hashchange", function () {
+    var id = parseDeepLinkId(location.hash);
+    if (id == null) return;
+    if (!state.events.length) {
+      pendingDeepLinkId = id;
+      return;
+    }
+    openDeepLink(id);
+  });
 
   $fab.addEventListener("click", goToNow);
 
@@ -2332,6 +2892,8 @@
     });
   }
 
+  state.owner = loadOwner();
+  updateRoleUi();
   syncAuth();
   refresh(true);
 })();
