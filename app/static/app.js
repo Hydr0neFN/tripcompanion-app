@@ -1974,13 +1974,52 @@
   }
 
   /* 總覽分幾大類（每日行程、住宿、採買與吃飯、現場規矩、預算、待確認）：一個類別一個按鈕標題，點了展開／收合。
-     每日行程裡每天都寫開，不能單獨收；其餘類別來自伺服器的 guide（state.guide）。
+     每日行程裡每一天可以單獨收合，打開總覽時只展開今天；其餘類別來自伺服器的 guide（state.guide）。
      標題用 position:sticky 貼在標題列下面（同一個捲動容器 .modal-box 裡），每次只有看到的那一類的標題貼著。 */
   var OV_OPEN_KEY = "tc_ov_open", ovOpen = {}, ovTail = null, ovAllBtn = null, ovChipRow = null, ovRO = null;
   try {
     var ovSaved = JSON.parse(localStorage.getItem(OV_OPEN_KEY) || "null");
     if (ovSaved && typeof ovSaved === "object") ovOpen = ovSaved;
   } catch (err) { /* 壞掉或被擋：用預設 */ }
+  /* 一天一段的開合。只留在記憶體：每次打開總覽都回到預設（只開今天），隔天開也是開新的那一天 */
+  var ovDayOpen = {};
+  function ovDays() { return $modalBody.querySelectorAll(".ov-day"); }
+  function ovSetDay(h, open, keepPlace) {
+    var box = ovBox(), keep = box ? box.scrollTop : 0;
+    h.setAttribute("aria-expanded", open ? "true" : "false");
+    h.nextSibling.hidden = !open;
+    ovDayOpen[h.dataset.day] = open;
+    if (keepPlace && box) ovSetScroll(box, keep);   // 收合後內容變短，標題仍要留在原位
+    ovSyncAll();
+  }
+  /* 過去的行程卡預設收到只剩標題列，右邊的 ▸ 展開；點標題列照舊跳到時間軸。開合同樣只留在記憶體 */
+  var ovEvOpen = {};
+  function ovMores() { return $modalBody.querySelectorAll(".ov-more"); }
+  function ovSetEv(btn, open, keepPlace) {
+    var box = ovBox(), keep = box ? box.scrollTop : 0;
+    btn.setAttribute("aria-expanded", open ? "true" : "false");
+    btn.parentNode.classList.toggle("folded", !open);
+    ovEvOpen[btn.parentNode.dataset.ev] = open;
+    if (keepPlace && box) ovSetScroll(box, keep);
+    ovSyncAll();
+  }
+  function ovFoldPast(days) {
+    var boxes = days.querySelectorAll(".ov-ev.past");
+    Array.prototype.forEach.call(boxes, function (bx) {
+      if (!bx.querySelector(".ov-det, .ov-wait, .ov-acc")) return;      // 本來就只有標題：不放按鈕
+      var open = !!ovEvOpen[bx.dataset.ev];
+      var b = el("button", "ov-more", "▸");
+      b.type = "button";
+      b.setAttribute("aria-label", "顯示細節");
+      b.setAttribute("aria-expanded", open ? "true" : "false");
+      b.addEventListener("click", function () {
+        ovSetEv(b, b.getAttribute("aria-expanded") !== "true", true);
+      });
+      bx.classList.add("has-more");
+      bx.classList.toggle("folded", !open);
+      bx.appendChild(b);
+    });
+  }
   function ovSave() {
     try { localStorage.setItem(OV_OPEN_KEY, JSON.stringify(ovOpen)); } catch (err) { /* 滿了或被擋：略過 */ }
   }
@@ -2009,8 +2048,11 @@
   function ovCats() { return $modalBody.querySelectorAll(".ov-cat"); }
   function ovSyncAll() {
     if (!ovAllBtn) return;
-    var cs = ovCats(), all = cs.length > 0;
+    var cs = ovCats(), ds = ovDays(), all = cs.length > 0;
     for (var i = 0; i < cs.length; i++) if (cs[i].firstChild.getAttribute("aria-expanded") !== "true") all = false;
+    for (var j = 0; j < ds.length; j++) if (ds[j].getAttribute("aria-expanded") !== "true") all = false;
+    var ms = ovMores();
+    for (var k = 0; k < ms.length; k++) if (ms[k].getAttribute("aria-expanded") !== "true") all = false;
     ovAllBtn.textContent = all ? "全部收合" : "全部展開";
   }
   /* 開關一個類別。keepPlace：被點的標題留在螢幕上原來的位置（它貼在上面時收合，內容變短，
@@ -2031,6 +2073,10 @@
   function ovToggleAll() {
     var cs = ovCats(), open = ovAllBtn.textContent === "全部展開";
     for (var i = 0; i < cs.length; i++) ovSetCat(cs[i], open, false);
+    var ds = ovDays();
+    for (var j = 0; j < ds.length; j++) ovSetDay(ds[j], open, false);
+    var ms = ovMores();
+    for (var k = 0; k < ms.length; k++) ovSetEv(ms[k], open, false);
     var box = ovBox();
     if (box && !open) box.scrollTop = 0;
   }
@@ -2043,6 +2089,8 @@
     var bt = box.getBoundingClientRect().top, top = bt + parseFloat(box.style.getPropertyValue("--ov-top") || 0);
     var line = key === "days" && today ? wrap.querySelector(".ov-now") : null;
     var first = key === "days" && !today ? wrap.querySelector(".ov-day.trip-first") : null;
+    // 「現在」線在收起來的那天裡：先打開，不然沒有位置可以捲
+    if (line && line.parentNode.hidden) ovSetDay(line.parentNode.previousSibling, true, false);
     if (line) {
       var hh = wrap.firstChild.offsetHeight, room = box.clientHeight - (top - bt) - hh;
       ovSetScroll(box, box.scrollTop + line.getBoundingClientRect().top - (top + hh + room * 0.33));
@@ -2116,6 +2164,8 @@
     $modal.classList.add("overview");
     overviewOpen = true;
     overviewKey = "";
+    ovDayOpen = {};
+    ovEvOpen = {};
     var head = $modal.querySelector(".modal-head");
     ovAllBtn = el("button", "ov-all ov-extra");
     ovAllBtn.type = "button";
@@ -2255,7 +2305,7 @@
     return d.firstChild ? d : null;
   }
 
-  /* 每日行程：整趟行程從頭寫到尾，每天都攤開。回傳 {node, sum}。
+  /* 每日行程：整趟行程從頭寫到尾，一天一段可收合，預設只開今天（今天沒有行程就開下一個有行程的那天）。回傳 {node, sum}。
      「現在」線畫在第一個還沒開始的行程前面。 */
   function buildOvDays(events, now, cut, running) {
     var days = el("div", "ov-days");
@@ -2273,6 +2323,8 @@
     var lineAboveHeader = atBoundary && dateIn(now, events[cut].tz) !== events[cut].day_key;
     var todayKey = dateIn(now, (events[Math.min(cut, events.length - 1)] || {}).tz);
 
+    var openSec = sec[todayKey] || (cut < events.length ? sec[events[cut].day_key] : null);
+    var dayBody = days;      // 目前這一天的內容容器；日期標題、城市標籤留在外面
     var lastSec = null, prevOpen = null, held = null, lastCity = "", tripFirst = false;
     // prevOpen：上一列是還沒畫「抵達」的交通列（給 leg=arrive 接上去）；held：它的細節等「抵達」接完才放
     /* 一項行程一個框（ov-ev）：出門、等候、標題、細節都放同一框；「出發」和接著的「抵達」也同一框。
@@ -2283,7 +2335,7 @@
       if (opened) return;
       flush();
       bx = el("div", "ov-ev");
-      days.appendChild(bx);
+      dayBody.appendChild(bx);
       opened = true;
     }
     events.forEach(function (e, i) {
@@ -2318,18 +2370,30 @@
           if (home) days.appendChild(el("div", "ov-city", home));
           lastCity = home;
         }
-        var h = el("div", "ov-day" + (g.days.indexOf(todayKey) >= 0 ? " today" : "") +
+        var h = el("button", "ov-day" + (g.days.indexOf(todayKey) >= 0 ? " today" : "") +
                           (g.key !== "prep" && real && !tripFirst ? " trip-first" : ""));
         if (g.key !== "prep" && real) tripFirst = true;
+        h.type = "button";
+        h.dataset.day = g.key;
+        var dayOpen = Object.prototype.hasOwnProperty.call(ovDayOpen, g.key) ? ovDayOpen[g.key] : g === openSec;
+        h.setAttribute("aria-expanded", dayOpen ? "true" : "false");
+        h.addEventListener("click", function () {
+          var btn = this;
+          ovSetDay(btn, btn.getAttribute("aria-expanded") !== "true", true);
+        });
+        h.appendChild(el("span", "ov-caret", "▸"));
         h.appendChild(el("span", "ov-day-d", g.key === "prep" ? g.full : e.day_label));
         if (g.key !== "prep" && cities.length) h.appendChild(el("span", "ov-day-c", cities.join("→")));
         var owx = g.key !== "prep" ? wxNode(e.day_key, "ov-day-w") : null;
         if (owx) h.appendChild(owx);
         if (tickets) h.appendChild(el("span", "ov-tk", "🎫"));
         days.appendChild(h);
+        dayBody = el("div", "ov-day-b");
+        dayBody.hidden = !dayOpen;
+        days.appendChild(dayBody);
       }
       var headed = false;
-      if (i === cut && !lineAboveHeader) { flush(); days.appendChild(nowLine()); headed = true; }
+      if (i === cut && !lineAboveHeader) { flush(); dayBody.appendChild(nowLine()); headed = true; }
       var isRun = running.indexOf(e.id) >= 0;
       var tk = ticketState(e, now);
       var ended = hasEnded(e, now);
@@ -2382,6 +2446,7 @@
       row.addEventListener("click", jump);
       if (!join) newBox();
       bx.appendChild(row);
+      if (!bx.dataset.ev) bx.dataset.ev = e.id;
       if (join) flush();
       bx.classList.toggle("past", ended && !isRun);
       if (isRun) bx.classList.add("running");
@@ -2392,6 +2457,7 @@
       }
     });
     flush();
+    ovFoldPast(days);
     if (cut === events.length) days.appendChild(nowLine());
     if (Object.keys(state.live.weather.days).length) days.appendChild(el("div", "ov-credit", "天氣：Open-Meteo・警報：MeteoAlarm"));
     var nDays = groups.filter(function (g) {

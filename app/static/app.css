@@ -473,13 +473,23 @@ textarea{min-height:5rem;resize:vertical}
 .ov-stale{margin:.4rem 0;padding:.35rem .6rem;border-radius:8px;background:var(--warn-bg);color:var(--warn-fg);
   box-shadow:inset 0 0 0 1px var(--warn-line);font-size:12px;font-weight:700}
 /* 一天的開頭：實心色條，左邊一條粗線；一天裡每項行程各自一個框 */
-.ov-day{display:flex;align-items:baseline;gap:.5rem;margin:16px 0 6px;padding:5px 8px;border-radius:6px;
-  background:#26354f;border-left:4px solid var(--accent);font-size:13px;font-weight:800;color:var(--fg)}
+.ov-day{display:flex;align-items:baseline;gap:.5rem;width:100%;min-height:36px;margin:16px 0 6px;padding:5px 8px;
+  border:0;border-radius:6px;background:#26354f;border-left:4px solid var(--accent);
+  font:inherit;font-size:13px;font-weight:800;color:var(--fg);text-align:left}
+.ov-day[aria-expanded="true"] .ov-caret{transform:rotate(90deg)}
+.ov-day[aria-expanded="false"]{margin-bottom:0}
+.ov-day .ov-caret{align-self:center}
 .ov-day.today{border-left-color:var(--now-gold)}
 .ov-ev{margin:0 0 6px;padding:3px 7px 4px;border:1px solid #43536f;border-radius:8px;background:var(--card)}
 .ov-ev.past{border-color:var(--line)}
 .ov-ev.running{border-color:var(--now-gold)}
 .ov-ev .ov-det{margin:3px 0 0;padding-top:3px;border-top:1px solid var(--line)}
+.ov-ev.has-more{position:relative}
+.ov-ev.has-more > .ov-row:not(.ov-acc){padding-right:2.4rem}
+.ov-ev.folded > .ov-det,.ov-ev.folded > .ov-wait,.ov-ev.folded > .ov-acc{display:none}
+.ov-more{position:absolute;top:0;right:0;width:40px;height:32px;padding:0;border:0;background:none;color:var(--dim)}
+.ov-ev.folded > .ov-more{height:100%}
+.ov-more[aria-expanded="true"]{transform:rotate(90deg)}
 .ov-day:first-child,.ov-stale + .ov-day{margin-top:.3rem}
 .ov-day-c{font-weight:600;color:#b9c6dc;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ov-day-d{flex:none;white-space:nowrap}
