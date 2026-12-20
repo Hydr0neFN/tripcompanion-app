@@ -55,6 +55,8 @@ button{font:inherit;color:inherit;cursor:pointer}
 .loadfail-btn{min-height:48px;padding:0 1.8rem;border-radius:999px;border:0;background:var(--accent);
   color:#04121f;font-weight:800;font-size:1.05rem}
 .loadfail-btn:disabled{opacity:.5}
+.join-input{width:100%;max-width:24rem;min-height:48px;padding:0 1rem;font-size:16px;border-radius:12px;
+  border:1px solid var(--line, #444);background:transparent;color:var(--fg)}
 /* 快捷鍵：一排放得下就一排；字特大時換到第二排，不會超出螢幕 */
 .topbar-actions{flex:1;min-width:0;display:flex;flex-wrap:wrap;justify-content:flex-end;gap:min(.45rem,8px)}
 .edit-toggle{

@@ -22,7 +22,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from . import db, live, mcp, mcpoauth
+from . import db, links, live, mcp, mcpoauth
 from .schema import CATEGORIES, tz_badge, tz_display, valid_tz
 
 log = logging.getLogger("tripcompanion")
@@ -137,6 +137,8 @@ def _req_host(request: Request) -> str:
 
 
 def is_mcp_request(request: Request) -> bool:
+    if request.scope.get("tc_link"):      # Host is client-chosen; the funnel never serves MCP
+        return False
     mhost = mcp_host()
     return bool(mhost and _req_host(request) == mhost)
 
@@ -161,6 +163,73 @@ async def host_and_cache_middleware(request: Request, call_next):
     resp = await call_next(request)
     if path.startswith("/static/"):
         resp.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+    return resp
+
+
+# ------------------------------------------------------------- funnel entrance
+# Second public entrance, for networks that drop Cloudflare's IPs (Spanish ISPs during football):
+# Tailscale Funnel on the host, proxying to http://127.0.0.1:<port>/_link (deploy/funnel.md).
+# No passkey gate there, so only an invite link signs a device in: no PIN, no gate header, no MCP.
+# The mode comes from the path prefix that Funnel adds, never from Host, which the client chooses.
+LINK_PREFIX = "/_link"
+LINK_COOKIE = "tc_link"
+
+
+class LinkEntrance:
+    def __init__(self, inner):
+        self.inner = inner
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http":
+            path = scope["path"]
+            prefixed = path == LINK_PREFIX or path.startswith(LINK_PREFIX + "/")
+            # second net: a funnel configured without the prefix must still not offer the PIN
+            if prefixed or any(k == b"tailscale-funnel-request" for k, _ in scope["headers"]):
+                scope = dict(scope, tc_link=True)
+                if prefixed:
+                    path = path[len(LINK_PREFIX):] or "/"
+                    scope.update(path=path, raw_path=path.encode())
+        await self.inner(scope, receive, send)
+
+
+app.add_middleware(LinkEntrance)       # added last = outermost: runs before every path check
+
+
+def is_link_request(request: Request) -> bool:
+    return bool(request.scope.get("tc_link"))
+
+
+def link_user(request: Request) -> str | None:
+    """Label of the live invite behind this device's cookie ('<exp>.<link id>.<hmac>')."""
+    parts = request.cookies.get(LINK_COOKIE, "").split(".")
+    if len(parts) != 3:
+        return None
+    exp, link_id, sig = parts
+    if not exp.isdigit() or int(exp) < time.time():
+        return None
+    if not hmac.compare_digest(sig.encode(), _sign(f"link:{link_id}:{exp}").encode()):
+        return None
+    entry = links.get(link_id)
+    return entry["label"] if entry else None
+
+
+def named_user(request: Request) -> str | None:
+    """Who this is by name: the invite on the funnel entrance, else the passkey gate."""
+    return link_user(request) if is_link_request(request) else gate_user(request)
+
+
+@app.post("/api/join")
+def join(request: Request, payload: dict = Body(...)):
+    if not is_link_request(request):
+        return jresp({"error": "not found"}, 404)
+    link_id = links.find(str(payload.get("token", "")))
+    if link_id is None:
+        return jresp({"error": "邀請連結無效或已過期"}, 403)
+    exp = str(links.get(link_id)["exp"])
+    resp = jresp({"authed": True})
+    resp.set_cookie(LINK_COOKIE, f"{exp}.{link_id}.{_sign(f'link:{link_id}:{exp}')}",
+                    max_age=max(0, int(exp) - int(time.time())), httponly=True, samesite="lax",
+                    path="/", secure=request.url.scheme == "https")
     return resp
 
 
@@ -369,7 +438,7 @@ def _decode_gate_label(b64_label: str) -> str | None:
 
 def gate_user(request: Request) -> str | None:
     """Verify X-HGN-Gate signed by hgn-gate; return display label or None."""
-    if is_mcp_request(request):
+    if is_mcp_request(request) or is_link_request(request):
         return None
     key = _load_gate_key()
     if not key:
@@ -399,7 +468,7 @@ def gate_user(request: Request) -> str | None:
 def cookie_authed(request: Request) -> bool:
     """Cookie = '<expiry epoch>.<hmac>'. Stateless, so sessions survive a restart or redeploy —
     the PIN now gates viewing too, and a restart must not lock the whole family out mid-trip."""
-    if is_mcp_request(request):
+    if is_mcp_request(request) or is_link_request(request):
         return False
     exp, _, sig = request.cookies.get(COOKIE, "").partition(".")
     if not exp.isdigit() or int(exp) < time.time():
@@ -408,7 +477,7 @@ def cookie_authed(request: Request) -> bool:
 
 
 def is_authed(request: Request) -> bool:
-    return gate_user(request) is not None or cookie_authed(request)
+    return named_user(request) is not None or cookie_authed(request)
 
 
 FILE_LINK_DAYS = 2
@@ -439,7 +508,7 @@ def owner_labels() -> set[str]:
 
 
 def is_owner(request: Request) -> bool:
-    user = gate_user(request)
+    user = named_user(request)
     if user is not None:
         owners = owner_labels()
         return True if not owners else (user in owners)
@@ -447,7 +516,7 @@ def is_owner(request: Request) -> bool:
 
 
 def actor_label(request: Request) -> str:
-    user = gate_user(request)
+    user = named_user(request)
     return user if user is not None else "PIN"
 
 
@@ -484,7 +553,7 @@ def record_pin_fail(ip: str) -> None:
 
 @app.get("/api/auth")
 def auth_state(request: Request):
-    user = gate_user(request)
+    user = named_user(request)
     if user is not None:
         return jresp({
             "authed": True, "gate": True, "user": user, "pin_len": PIN_LEN,
@@ -498,6 +567,8 @@ def auth_state(request: Request):
 
 @app.post("/api/auth")
 def auth_login(request: Request, payload: dict = Body(...)):
+    if is_link_request(request):
+        return jresp({"error": "not found"}, 404)
     ip = client_ip(request)
     if pin_rate_limited(ip):
         return jresp({"error": "嘗試太多次，請十分鐘後再試"}, 429)
@@ -515,6 +586,7 @@ def auth_logout(request: Request):
     PIN is what signs every device out."""
     resp = jresp({"authed": False})
     resp.delete_cookie(COOKIE, path="/")
+    resp.delete_cookie(LINK_COOKIE, path="/")
     return resp
 
 
@@ -558,7 +630,7 @@ def build_state(now: datetime.datetime) -> dict:
 
 @app.get("/api/state")
 def api_state(request: Request):
-    user = gate_user(request)
+    user = named_user(request)
     if user is None and not cookie_authed(request):
         return jresp({"error": "需要 PIN", "pin_len": PIN_LEN}, 401)
     now = now_madrid(request)
@@ -1592,6 +1664,7 @@ def index(request: Request):
     # The real trip name is itself a disclosure; a locked device gets the generic one.
     title = TRIP_TITLE if is_authed(request) else DEFAULT_TITLE
     resp = templates.TemplateResponse(request, "index.html",
-                                      {"request": request, "trip_title": title})
+                                      {"request": request, "trip_title": title,
+                                       "link_mode": is_link_request(request)})
     resp.headers["Cache-Control"] = "no-store"
     return resp

@@ -102,6 +102,10 @@
       return p.month + "/" + p.day + " " + p.hour + ":" + p.minute;
     } catch (err) { return String(val); }
   }
+  var GET_TIMEOUT_MS = 15000;
+  // 第二個入口（Tailscale Funnel）：沒有 passkey gate，用邀請連結登入
+  var LINK_MODE = document.body.getAttribute("data-link") === "1";
+
   function api(path, opts) {
     opts = opts || {};
     var url = path;
@@ -113,6 +117,13 @@
       opts.headers = { "Content-Type": "application/json" };
       opts.body = JSON.stringify(opts.json);
       delete opts.json;
+    }
+    /* 讀取要有時限：被擋掉的網路不會回錯，請求會一直掛著，畫面就停在那裡。上傳與修改不設。 */
+    var timer = 0;
+    if ((!opts.method || opts.method === "GET") && window.AbortController) {
+      var abort = new AbortController();
+      opts.signal = abort.signal;
+      timer = setTimeout(function () { abort.abort(); }, GET_TIMEOUT_MS);
     }
     return fetch(url, opts).then(function (r) {
       return r.json().catch(function () { return {}; }).then(function (d) {
@@ -775,6 +786,7 @@
   }
 
   function render() {
+    if (state.failShown) return;   // 連不上／邀請連結畫面：定時重畫不能把它蓋掉
     var events = state.events;
     var now = nowTs();
     var f = focusInfo(events, now);
@@ -1429,7 +1441,40 @@
 
   /* 網站在 passkey gate 後面，PIN 畫面 2026-12-17 拿掉了。伺服器回 401 時一律回 gate 登入頁；
      60 秒內已經導過一次就不再導（gate 登入了伺服器還是不認，會來回跳），改成跳一行提示。 */
+  /* 邀請連結是 https://…/#k=<token>。token 放在 # 後面，不會進伺服器的存取紀錄。
+     加到主畫面的 App 跟 Safari 各存各的 cookie，所以也要能直接把連結貼進來。 */
+  function join(text) {
+    var m = /#k=([A-Za-z0-9_-]+)/.exec(text) || /^\s*([A-Za-z0-9_-]{20,})\s*$/.exec(text);
+    if (!m) { toast("這不是邀請連結"); return Promise.resolve(); }
+    return api("/api/join", { json: { token: m[1] } }).then(function () {
+      state.failShown = false;
+      lastRenderKey = "";
+      $timeline.textContent = "";
+      syncAuth();
+      return refresh(true);
+    }).catch(function (e) { toast(e.status ? e.message : "現在連不上網路"); });
+  }
+
+  function showJoin() {
+    if ($timeline.querySelector(".join-input")) return;   // 輪詢不要把打到一半的字清掉
+    state.events = [];
+    state.failShown = true;
+    $timeline.textContent = "";
+    var box = el("div", "loadfail");
+    box.appendChild(el("div", "loadfail-msg", "打開邀請連結，或貼在這裡"));
+    var input = el("input", "join-input");
+    input.type = "url";
+    input.autocomplete = "off";
+    box.appendChild(input);
+    var b = el("button", "loadfail-btn", "進入");
+    b.type = "button";
+    b.addEventListener("click", function () { join(input.value); });
+    box.appendChild(b);
+    $timeline.appendChild(box);
+  }
+
   function toGateLogin() {
+    if (LINK_MODE) { showJoin(); return; }
     var key = "tc-login-redirect-at", last = 0;
     try { last = +sessionStorage.getItem(key) || 0; } catch (e) { /* 無痕模式 */ }
     if (Date.now() - last < 60000) { toast("登入沒成功，請把 app 關掉再開一次"); return; }
@@ -3213,6 +3258,15 @@
 
   state.owner = loadOwner();
   updateRoleUi();
-  syncAuth();
-  refresh(true);
+  if (LINK_MODE && location.hash.indexOf("#k=") === 0) {
+    var invite = location.hash;
+    history.replaceState(null, "", location.pathname);
+    join(invite);
+  } else {
+    // 先畫上次存的行程，再去抓新的：網路被擋或很慢時，畫面不會是空的
+    var saved = loadSaved();
+    if (saved) applyState(saved.d, saved.t, true, true);
+    syncAuth();
+    refresh(!saved);
+  }
 })();
