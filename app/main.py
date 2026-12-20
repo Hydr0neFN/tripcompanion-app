@@ -509,6 +509,8 @@ def owner_labels() -> set[str]:
 
 def is_owner(request: Request) -> bool:
     user = named_user(request)
+    if is_link_request(request):      # invites fail closed: no owner list, no owner
+        return user in owner_labels()
     if user is not None:
         owners = owner_labels()
         return True if not owners else (user in owners)

@@ -50,6 +50,11 @@ class LinkEntranceTests(unittest.TestCase):
         auth = self.client.get(L + "/api/auth").json()
         self.assertEqual((auth["authed"], auth["owner"], auth["user"]), (True, False, "family"))
 
+    def test_no_owner_list_means_no_owner_invite(self):
+        os.environ.pop("TRIPCOMPANION_OWNER_LABELS")
+        self.join("Safari")
+        self.assertFalse(self.client.get(L + "/api/auth").json()["owner"])
+
     def test_pin_is_refused(self):
         for headers in ({}, {"host": "trip.hydr0negnetwork.de"}, {"host": "trip-mcp.example.test"}):
             r = self.client.post(L + "/api/auth", json={"pin": "1234"}, headers=headers)
