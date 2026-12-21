@@ -127,7 +127,11 @@
       timer = setTimeout(function () { abort.abort(); }, GET_TIMEOUT_MS);
     }
     return fetch(url, opts).then(function (r) {
-      return r.json().catch(function () { return {}; }).then(function (d) {
+      return r.json().catch(function (x) {
+        // 讀到一半斷線（或公共 Wi-Fi 塞了登入頁）：當成失敗，不能當成「空的行程」存起來
+        if (r.ok && timer) throw x;
+        return {};
+      }).then(function (d) {
         if (!r.ok) {
           // 401 from the passkey gate (no gate session): only its login page helps, not the PIN.
           // Clear the saved trip data, leave for the login page and stop this call chain here.
@@ -1449,6 +1453,7 @@
 
   function refresh(force) {
     return api("/api/state").then(function (d) {
+      if (!d || !Array.isArray(d.events)) throw new Error("incomplete state");   // 不完整的不准蓋掉存好的行程
       var at = Date.now();
       saveState(d, at);
       applyState(d, at, false, force);
