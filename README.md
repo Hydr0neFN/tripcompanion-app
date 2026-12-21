@@ -211,6 +211,9 @@ ssh your-host 'cp /root/tripcompanion/deploy/tripcompanion.service /etc/systemd/
   && systemctl daemon-reload && systemctl enable --now tripcompanion'
 ```
 
+The in-app ticket viewer renders PDF pages with `pdfinfo` and `pdftoppm`, so the host needs
+`poppler-utils` (`apt install poppler-utils`).
+
 Before the first start, once: create the service user, fix permissions, and put the PIN in a root-only
 file — not the unit, whose `Environment=` lines any local user can read via `systemctl show`:
 

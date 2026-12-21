@@ -456,8 +456,7 @@
     e.attachments.forEach(function (f) {
       var b = el("a", "file-btn");
       b.href = f.url;
-      b.target = "_blank";
-      b.rel = "noopener";
+      b.addEventListener("click", function (ev) { ev.preventDefault(); openViewer(f); });
       b.appendChild(el("span", null, f.is_image ? "🖼" : "📄"));
       b.appendChild(el("span", null, f.name));
       fl.appendChild(b);
@@ -3051,6 +3050,109 @@
     loadGrants();
   }
 
+  /* 票券檢視：直接開 /files/ 在主畫面 App 裡只看得到檔案本身，沒有任何按鈕可以回來。
+     改成 App 內的全螢幕畫面；PDF 由伺服器轉成一頁一張圖（iOS 嵌 PDF 只會顯示第一頁）。 */
+  var viewer = null;
+  function closeViewer() {
+    if (!viewer) return;
+    viewer.remove();
+    viewer = null;
+    document.body.classList.remove("viewing");
+  }
+  function leaveViewer() {
+    if (history.state && history.state.viewer) history.back();   // popstate 會關掉
+    else closeViewer();
+  }
+  window.addEventListener("popstate", closeViewer);
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape" && viewer) { e.stopImmediatePropagation(); leaveViewer(); }
+  }, true);
+
+  function saveFile(blob, name) {
+    var file = window.File ? new File([blob], name, { type: blob.type }) : null;
+    // 手機用分享面板（「儲存到檔案」），主畫面 App 裡一般下載會又打開一個沒按鈕的預覽
+    if (file && window.matchMedia("(pointer: coarse)").matches &&
+        navigator.canShare && navigator.canShare({ files: [file] })) {
+      navigator.share({ files: [file] }).catch(function (x) {
+        if (x.name !== "AbortError") toast("沒辦法分享，再按一次試試");
+      });
+      return;
+    }
+    var a = el("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(function () { URL.revokeObjectURL(a.href); }, 60000);
+  }
+
+  function openViewer(f) {
+    closeViewer();
+    var root = viewer = el("div", "viewer");
+    root.setAttribute("role", "dialog");
+    root.setAttribute("aria-label", f.name);
+    var bar = el("div", "viewer-bar");
+    var back = el("button", "viewer-btn", "‹ 返回");
+    back.type = "button";
+    back.addEventListener("click", leaveViewer);
+    var save = el("button", "viewer-btn primary", "⬇ 下載");
+    save.type = "button";
+    bar.appendChild(back);
+    bar.appendChild(el("div", "viewer-name", f.name));
+    bar.appendChild(save);
+    var body = el("div", "viewer-body");
+    var note = el("div", "viewer-note", "載入中…");
+    body.appendChild(note);
+    root.appendChild(bar);
+    root.appendChild(body);
+    document.body.appendChild(root);
+    document.body.classList.add("viewing");
+    history.pushState({ viewer: true }, "");
+    back.focus();
+
+    // 先把檔案抓好：分享面板只能在按下按鈕的當下叫出來，不能等下載完
+    var blob = null, failed = false;
+    function prefetch() {
+      failed = false;
+      fetch(f.url).then(function (r) {
+        if (!r.ok) throw new Error(r.status);
+        return r.blob();
+      }).then(function (b) { blob = b; }).catch(function () { failed = true; });
+    }
+    prefetch();
+    save.addEventListener("click", function () {
+      if (blob) saveFile(blob, f.name);
+      else if (failed) { toast("下載失敗，有網路時再按一次"); prefetch(); }
+      else toast("檔案還在下載，等一下再按");
+    });
+
+    function fail() {
+      note.textContent = "打不開這個檔案。確認有網路，按「返回」再開一次";
+      body.insertBefore(note, body.firstChild);
+    }
+    function addImage(src, alt, first) {
+      var img = el("img", "viewer-page");
+      img.alt = alt;
+      if (first) img.addEventListener("load", function () { note.remove(); });
+      else img.loading = "lazy";
+      img.addEventListener("error", fail);
+      img.src = src;
+      body.appendChild(img);
+    }
+    if (f.is_image) { addImage(f.url, f.name, true); return; }
+    fetch(f.url + "&view=pages").then(function (r) {
+      if (!r.ok) throw new Error(r.status);
+      return r.json();
+    }).then(function (d) {
+      if (viewer !== root) return;
+      if (!d.pages) return fail();
+      for (var i = 1; i <= d.pages; i++) {
+        addImage(f.url + "&view=" + i, f.name + " 第 " + i + " 頁", i === 1);
+      }
+    }).catch(fail);
+  }
+
   function attachmentPanel(ev) {
     var box = el("div");
     box.appendChild(el("div", "row-label", "票券檔案（PDF / JPG / PNG，每個 ≤10MB）"));
@@ -3059,8 +3161,7 @@
       var b = el("span", "file-btn");
       var a = el("a", null, (f.is_image ? "🖼 " : "📄 ") + f.name);
       a.href = f.url;
-      a.target = "_blank";
-      a.rel = "noopener";
+      a.addEventListener("click", function (e) { e.preventDefault(); openViewer(f); });
       a.style.color = "inherit";
       a.style.textDecoration = "none";
       b.appendChild(a);

@@ -142,6 +142,9 @@ ssh your-host 'cp /root/tripcompanion/deploy/tripcompanion.service /etc/systemd/
   && systemctl daemon-reload && systemctl enable --now tripcompanion'
 ```
 
+App 內的票券檢視畫面用 `pdfinfo` 和 `pdftoppm` 把 PDF 轉成圖片，主機要先裝 `poppler-utils`
+（`apt install poppler-utils`）。
+
 第一次啟動前做一次：建服務使用者、修權限，並把 PIN 放進只有 root 能讀的檔案 —— 不要寫在 unit 裡，unit 的 `Environment=` 任何本機使用者都能用 `systemctl show` 看到：
 
 ```bash

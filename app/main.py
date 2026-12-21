@@ -11,6 +11,9 @@ import os
 import pathlib
 import re
 import secrets
+import subprocess
+import tempfile
+import threading
 import time
 import urllib.parse
 import uuid
@@ -1605,7 +1608,7 @@ def content_disposition(name: str) -> str:
 
 
 @app.get("/files/{stored}")
-def serve_attachment(request: Request, stored: str, e: str = "", s: str = ""):
+def serve_attachment(request: Request, stored: str, e: str = "", s: str = "", view: str = ""):
     """Opaque uuid filename — sequential ids would let anyone enumerate the tickets. Needs the
     PIN cookie or an unexpired signed link from /api/state (see file_url)."""
     if not (is_authed(request) or file_link_ok(stored, e, s)):
@@ -1622,11 +1625,55 @@ def serve_attachment(request: Request, stored: str, e: str = "", s: str = ""):
     path = db.ATTACH_DIR / row["stored_name"]
     if not path.exists():
         return jresp({"error": "檔案不見了"}, 404)
+    if view:
+        return pdf_preview(path, view)
     return FileResponse(
         path, media_type=row["mime"],
         headers={"Cache-Control": "private, max-age=3600",
                  "Content-Disposition": content_disposition(row["orig_name"])},
     )
+
+
+# Ticket pages as PNG for the in-app viewer: iOS shows only page 1 of a PDF inside a page, and a
+# bare PDF in a home-screen app has no button to get back. Needs poppler-utils.
+PDF_LONG_SIDE = "2000"          # px: enough to scan a QR code after pinch-zoom
+PDF_MAX_PAGES = 30
+PDF_TIMEOUT = 60
+_PDF_LOCK = threading.Lock()    # one render at a time: the Pi has 2 GB
+
+
+def pdf_page_count(path: pathlib.Path) -> int:
+    out = subprocess.run(["pdfinfo", str(path)], capture_output=True,
+                         timeout=PDF_TIMEOUT, check=True).stdout
+    found = re.search(rb"^Pages:\s+(\d+)", out, re.M)
+    return min(int(found.group(1)), PDF_MAX_PAGES) if found else 0
+
+
+def pdf_page_jpeg(path: pathlib.Path, page: int) -> bytes:
+    with _PDF_LOCK, tempfile.TemporaryDirectory() as tmp:
+        root = os.path.join(tmp, "p")
+        subprocess.run(["pdftoppm", "-jpeg", "-jpegopt", "quality=90", "-scale-to", PDF_LONG_SIDE,   # PNG: 3x slower on the Pi
+                        "-f", str(page), "-l", str(page), "-singlefile", str(path), root],
+                       capture_output=True, timeout=PDF_TIMEOUT, check=True)
+        return pathlib.Path(root + ".jpg").read_bytes()
+
+
+def pdf_preview(path: pathlib.Path, view: str):
+    """view="pages" -> the page count; view="1".. -> that page as JPEG. Query parameters, not
+    sub-paths: the gate lets signed /files/<name> links through, but nothing below them."""
+    if path.suffix != ".pdf":
+        return jresp({"error": "找不到這個附件"}, 404)
+    try:
+        count = pdf_page_count(path)
+        if view == "pages":
+            return jresp({"pages": count})
+        if not (view.isdigit() and 1 <= int(view) <= count):
+            return jresp({"error": "沒有這一頁"}, 404)
+        image = pdf_page_jpeg(path, int(view))
+    except (OSError, subprocess.SubprocessError):
+        return jresp({"error": "這個 PDF 無法預覽"}, 500)
+    return Response(image, media_type="image/jpeg",
+                    headers={"Cache-Control": "private, max-age=86400"})
 
 
 # ------------------------------------------------------------------------ page
