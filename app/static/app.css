@@ -146,6 +146,7 @@ button{font:inherit;color:inherit;cursor:pointer}
 /* 字特大：時間要留在同一行，「展開」兩個字讓位，只留箭頭 */
 .card{container-type:inline-size}
 @container (max-width:15rem){
+  .btns .act{padding:0 .35rem}
   .chev::after{content:"▾"!important;font-size:1.4em;line-height:1}
   .card.settled .chev::after{content:"▴"!important}
 }
@@ -191,7 +192,8 @@ button{font:inherit;color:inherit;cursor:pointer}
 .place-a{color:var(--dim);font-size:min(.9rem,20px)}
 /* 這張卡能做的事排成一排；字特大放不下時自己換行 */
 .acts{display:flex;flex-wrap:wrap;align-items:center;gap:0 6px;margin-top:.15rem}
-.tks{gap:0 5px}
+.tks{gap:0 8px}
+.btns{margin-top:0;min-width:0;max-width:100%}
 /* 框只有 34px 高，可以按的範圍仍是 44px（上下各多 5px，看不見） */
 .act{position:relative;isolation:isolate;flex:0 1 auto;max-width:100%;min-height:44px;min-width:44px;display:flex;
   align-items:center;justify-content:center;gap:.25rem;padding:0 .6rem;background:none;border:0;color:var(--accent);

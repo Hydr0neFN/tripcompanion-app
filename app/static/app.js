@@ -783,12 +783,11 @@
     if (e.eve && neighbours.evening) body.appendChild(eveRow(e.eve));
     var trip = tripRow(e);
     if (trip) body.appendChild(trip);
-    // 票券自己一排；下一排左邊是訂位代號，右邊是地圖、西文
-    if (tk) {
-      var tks = el("div", "acts tks");
-      addTickets(tks, e, tk === "today");
-    }
-    var acts = el("div", "acts");
+    // 兩張票以上自己一排；只有一張就和地圖、西文同一排。訂位代號放得下就在同一排左邊
+    var many = e.attachments.length > 1, tks = el("div", "acts tks");
+    if (tk) addTickets(tks, e, tk === "today");
+    var acts = el("div", "acts"), btns = el("div", "acts btns");
+    if (tk && !many) while (tks.firstChild) btns.appendChild(tks.firstChild);
     if (e.code) {
       var rc = el("div", "code-row");
       rc.appendChild(el("span", "row-label", "訂位代號"));
@@ -806,20 +805,21 @@
       var a = el("a", "act", "📍 地圖");
       a.href = mapsUrl(e.location);
       if (!navigator.standalone) { a.target = "_blank"; a.rel = "noopener"; }     // 原因見 openMaps
-      acts.appendChild(a);
+      btns.appendChild(a);
     }
     if (ES_CATS.indexOf(e.category) >= 0) {
       var eb2 = el("button", "act", "💬 西文");
       eb2.type = "button";
       eb2.addEventListener("click", function (ev) { ev.stopPropagation(); openSpanish(e); });
-      acts.appendChild(eb2);
+      btns.appendChild(eb2);
     }
     if (e.location && e.category === "hotel") {
       var db = driverBtn(e);
       db.className = "act";
-      acts.appendChild(db);
+      btns.appendChild(db);
     }
-    if (tk) body.appendChild(tks);
+    if (tks.firstChild) body.appendChild(tks);
+    if (btns.firstChild) acts.appendChild(btns);
     if (acts.firstChild) body.appendChild(acts);
     var hr = hintRow(e);
     if (hr) body.appendChild(hr);
