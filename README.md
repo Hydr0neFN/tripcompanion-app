@@ -44,6 +44,8 @@ on a device for 30 days; edits from other devices arrive on the next poll or whe
 * **Cards carry what you need mid-trip:** ⚠ warnings pinned to the top, start/end times, title, city, a
   location that opens Google Maps, booking codes rendered large, and ticket attachments (PDF/JPG/PNG)
   as open buttons.
+* **Ticket names.** Name a ticket file `<short name> <MM-DD> <details>.pdf`, for example `ALL 12-22 return tickets.pdf`. The
+  button on the card shows only the short name (6 characters or less).
 * **Collapsed hints.** `hint` holds practical tips that stay folded until tapped: blank-line-separated
   blocks, each block's first line is the teaser and the rest opens on tap. `warning` stays for the things
   that break the trip (dates, closing times, last entry) and is always open.

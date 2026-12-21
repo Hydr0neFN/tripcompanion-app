@@ -81,6 +81,14 @@ assert.strictEqual(ctx.parseDeepLinkId("#other=42"), null);
 assert.strictEqual(ctx.parseDeepLinkId(""), null);
 assert.strictEqual(ctx.parseDeepLinkId(null), null);
 
+// Ticket button labels come from the start of the file name
+const tl = /function ticketLabel\(name\) \{[\s\S]*?\n  \}/.exec(src);
+assert(tl, "ticketLabel block not found");
+vm.runInContext(tl[0] + "\nthis.ticketLabel = ticketLabel;", ctx);
+[["ALL 12-22 來回車票（4人）.pdf", "ALL"], ["BOB 12-22 去程 2車 156.pdf", "BOB"], ["12-22 museum ticket.pdf", "museum ticket"],
+ ["Luggage QR code.png", "Luggage QR code"], ["平面圖 12-23 博物館.pdf", "平面圖"]].forEach(([n, want]) =>
+  assert.strictEqual(ctx.ticketLabel(n), want));
+
 // Required topbar controls in index.html
 ["pendingBtn", "editToggle", "mcpBtn", "myPropBtn"].forEach((id) => {
   assert(html.includes('id="' + id + '"'), "missing in index.html: #" + id);

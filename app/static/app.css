@@ -100,7 +100,7 @@ button{font:inherit;color:inherit;cursor:pointer}
 /* -------------------------------------------------------------------- card */
 .card{
   position:relative; background:var(--card); border:1px solid var(--line);
-  border-radius:var(--radius); margin:.55rem 0; overflow:hidden;
+  border-radius:var(--radius); margin:.4rem 0; overflow:hidden;
   border-left:5px solid var(--cat,var(--dim2));
   /* 只有繪製屬性會動 — 沒有任何一項會觸發 layout */
   transition:opacity .24s var(--ease), border-color .24s var(--ease),
@@ -114,12 +114,12 @@ button{font:inherit;color:inherit;cursor:pointer}
 .card-head{
   display:grid;grid-template-columns:auto minmax(0,1fr) auto;column-gap:.6rem;
   align-items:start;width:100%;
-  background:none;border:0;text-align:left;padding:.9rem var(--pad);
+  background:none;border:0;text-align:left;padding:.6rem var(--pad);
 }
 .card-head > .cat-icon{grid-column:1;grid-row:1}
 .card-head > .head-top{grid-column:2;grid-row:1}
 .card-head > .chev{grid-column:3;grid-row:1}
-.card-head > .head-main{grid-column:1 / -1;grid-row:2;min-width:0;margin-top:.5rem}
+.card-head > .head-main{grid-column:1 / -1;grid-row:2;min-width:0;margin-top:.2rem}
 .cat-icon{
   flex:none;width:min(1.9rem,34px);height:min(1.9rem,34px);border-radius:10px;display:grid;place-items:center;
   font-size:min(1rem,19px);background:color-mix(in srgb,var(--cat) 20%,transparent);
@@ -129,15 +129,25 @@ button{font:inherit;color:inherit;cursor:pointer}
   font-size:min(1.2rem,27px);font-weight:800;color:var(--cat);font-variant-numeric:tabular-nums;
   display:flex;flex-wrap:wrap;align-items:baseline;gap:.5rem;
 }
-.card-time .leave{flex-basis:100%;color:var(--fg);font-size:.95rem;font-weight:700}
-.card-time .leave .travel{display:block;color:var(--dim);font-size:.85rem;font-weight:600;line-height:1.35}
+/* 出門：排在開始時間上面、同樣大小。出發前要看的是這個數字 */
+.card-time .leave{flex-basis:100%;color:var(--fg);display:flex;flex-wrap:wrap;align-items:baseline;gap:0 .45rem}
+.card-time .leave .travel{color:var(--dim);font-size:min(.88rem,20px);font-weight:600;line-height:1.35}
+.t-word{font-size:min(.88rem,20px);font-weight:700}
+.start-t{white-space:nowrap}
+.card.settled .card-city.has-trip{display:none}     /* 展開後有起站到站，不必再寫一次城市 */
 .tz-tag{font-size:.72rem;font-weight:700;color:var(--warn-fg);
   background:var(--warn-bg);border:1px solid var(--warn-line);border-radius:6px;padding:.05rem .4rem}
-.card-title{font-size:1.25rem;font-weight:700;line-height:1.4;margin-top:.15rem;word-break:break-word}
+.card-title{font-size:1.25rem;font-weight:700;line-height:1.35;word-break:break-word}
 .card-city{font-size:.9rem;color:var(--dim);margin-top:.1rem}
 .now-badge{
   display:inline-block;font-size:.74rem;font-weight:800;letter-spacing:.03em;
   color:#04121f;background:var(--cat);border-radius:999px;padding:.12rem .65rem;margin-bottom:.35rem;
+}
+/* 字特大：時間要留在同一行，「展開」兩個字讓位，只留箭頭 */
+.card{container-type:inline-size}
+@container (max-width:15rem){
+  .chev::after{content:"▾"!important;font-size:1.4em;line-height:1}
+  .card.settled .chev::after{content:"▴"!important}
 }
 /* 藍色＝可以點（和「還有 N 項 ▾」同一套） */
 .chev{flex:none;color:var(--accent);font-size:min(.85rem,19px);font-weight:700;line-height:1.9;white-space:nowrap}
@@ -173,26 +183,36 @@ button{font:inherit;color:inherit;cursor:pointer}
 .head-warn.done{color:var(--hotel)}
 .card.settled .head-warn{display:none}
 
-.card-body{padding:0 var(--pad) 1rem}
-.row{margin-top:.7rem}
+.card-body{padding:0 var(--pad) .7rem}
+.row{margin-top:.5rem}
 .row:first-child{margin-top:0}
 .row-label{font-size:.78rem;color:var(--dim2);letter-spacing:.1em;font-weight:700}
-.maplink{
-  /* 有框的只有兩種：警告（琥珀）和地圖列（灰藍）。備註、小提示、前一晚沒有框。
-     框往外凸出 --box-pad，框裡的字和框外的字在同一條左緣上 */
-  display:flex;flex-wrap:nowrap;align-items:center;gap:.45rem;margin:0 calc(var(--box-pad) * -1);
-  background:var(--card2);border:1px solid var(--line);border-radius:10px;
-  padding:.4rem var(--box-pad);color:var(--fg);text-decoration:none;font-size:.9rem;font-weight:600;
-}
-/* 地圖那一行永遠只占一行：地名放不下就用「…」，連結不換行（完整地名在地圖裡看） */
-.maplink .loc{flex:1 1 0;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.maplink .arrow{margin-left:auto;flex:none;white-space:nowrap;color:var(--accent);font-size:.78rem;font-weight:700}
-.code-box{
-  margin-top:.25rem;background:#0d1420;border:1px dashed var(--accent);border-radius:12px;
-  padding:.6rem min(.8rem,13px);font-size:1.5rem;font-weight:800;letter-spacing:.18em;
-  color:var(--accent);font-family:ui-monospace,"SFMono-Regular",Menlo,monospace;
-  word-break:break-all;text-align:center;
-}
+.place{line-height:1.4;overflow-wrap:anywhere}
+.place-a{color:var(--dim);font-size:min(.9rem,20px)}
+/* 這張卡能做的事排成一排；字特大放不下時自己換行 */
+.acts{display:flex;flex-wrap:wrap;align-items:center;gap:0 6px;margin-top:.15rem}
+.tks{gap:0 5px}
+/* 框只有 34px 高，可以按的範圍仍是 44px（上下各多 5px，看不見） */
+.act{position:relative;isolation:isolate;flex:0 1 auto;max-width:100%;min-height:44px;min-width:44px;display:flex;
+  align-items:center;justify-content:center;gap:.25rem;padding:0 .6rem;background:none;border:0;color:var(--accent);
+  font-size:min(.85rem,17px);font-weight:700;text-decoration:none;white-space:nowrap}
+.act::before{content:"";position:absolute;z-index:-1;inset:5px 0;border-radius:9px;background:var(--card2);border:1px solid var(--line)}
+.act-n{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.act.tk{padding:0 .5rem}
+.act.tk.today{color:#04121f}
+.act.tk.today::before{background:var(--accent);border-color:var(--accent)}
+.act:active::before{background:var(--line)}
+.card.settled .tk-chip{display:none}      /* 展開後下面就有票券按鈕 */
+/* 訂位代號：和地圖、西文同一行，字距拉開方便照著唸 */
+.code-row{flex:1 1 auto;display:flex;flex-wrap:wrap;align-items:baseline;gap:.1rem .6rem}
+.code-box{font-size:min(1.2rem,27px);font-weight:800;letter-spacing:.1em;color:var(--fg);
+  font-family:ui-monospace,"SFMono-Regular",Menlo,monospace;overflow-wrap:anywhere;user-select:all;-webkit-user-select:all}
+.trip{display:grid;grid-template-columns:auto 14px minmax(0,1fr);column-gap:.6rem;align-items:baseline}
+.trip-t{font-weight:800;font-variant-numeric:tabular-nums}
+.trip-p{font-weight:700;line-height:1.4;overflow-wrap:anywhere}
+.trip-dot{align-self:center;justify-self:center;width:11px;height:11px;border-radius:50%;border:3px solid var(--cat)}
+.trip-line{align-self:stretch;justify-self:center;width:3px;min-height:1.9rem;background:var(--cat);opacity:.5}
+.trip-mid{align-self:center;color:var(--dim);font-size:min(.9rem,20px)}
 /* 備註、小提示、前一晚要準備：同一個字級（1rem）、同一個行高（1.5）、同一條左緣；
    差別只剩顏色與粗細（標題行白＋粗、內文灰），不再靠框線和縮排區分 */
 .notes{white-space:pre-wrap;overflow-wrap:anywhere;color:#d3ddeb;font-size:1rem;margin-top:.25rem;line-height:1.5}
@@ -205,7 +225,7 @@ button{font:inherit;color:inherit;cursor:pointer}
 .note-steps{margin:.2rem 0 0;padding-left:1.5em}
 .note-steps li{margin-top:.25rem;padding-left:.15em}
 .note-steps li::marker{color:var(--accent);font-weight:800}
-.notes-fold .note-item{margin-top:.6rem}
+.notes-fold .note-item{margin-top:.4rem}
 .notes-fold .note-item:first-child{margin-top:.25rem}
 .note-item[hidden]{display:none}
 .note-more{display:block;width:100%;min-height:48px;margin-top:.15rem;padding:0 .2rem;text-align:left;
@@ -273,9 +293,9 @@ button{font:inherit;color:inherit;cursor:pointer}
 }
 
 /* ------------------------------------------------------------------ hints / preview */
-.hint{margin-top:.1rem;background:none;border:0;padding:.3rem 0;font-size:1rem;line-height:1.5}
+.hint{margin-top:0;background:none;border:0;padding:0;font-size:1rem;line-height:1.5}
 .hint:first-of-type{margin-top:0}
-.hint summary{display:block;min-height:48px;box-sizing:border-box;padding:.4rem 0;cursor:pointer;font-weight:600;list-style:none;-webkit-tap-highlight-color:transparent}
+.hint summary{display:block;min-height:44px;box-sizing:border-box;padding:.45rem 0;cursor:pointer;font-weight:600;list-style:none;-webkit-tap-highlight-color:transparent}
 .hint summary::-webkit-details-marker{display:none}
 /* ▸／▾ 用跟「還有 N 項 ▾」同一個藍色：家人在備註上學過「藍色小三角＝可以點」，不用再學一次 */
 .hint summary::after{content:" ▸";color:var(--accent)}
@@ -544,10 +564,6 @@ textarea{min-height:5rem;resize:vertical}
 .tk-chip{font-size:.72rem;font-weight:700;color:var(--accent);background:rgba(77,163,255,.12);
   border:1px solid rgba(77,163,255,.45);border-radius:6px;padding:.05rem .4rem}
 .tk-chip.today{background:var(--accent);border-color:var(--accent);color:#04121f}
-.row.tickets-today{margin-left:calc(-1 * var(--box-pad));margin-right:calc(-1 * var(--box-pad));
-  padding:var(--box-pad);border-radius:12px;background:rgba(77,163,255,.10);
-  box-shadow:inset 0 0 0 1px rgba(77,163,255,.55)}
-.row.tickets-today .row-label{color:var(--accent)}
 .ov-tk{flex:0 0 auto;font-size:.85em}
 /* 總覽：今天要用票的那一列整列打上藍底 */
 .ov-row.tk-today{background:rgba(77,163,255,.16);box-shadow:inset 0 0 0 1px rgba(77,163,255,.45)}

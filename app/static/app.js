@@ -335,7 +335,6 @@
       .filter(Boolean);
     if (!blocks.length) return null;
     var r = el("div", "row");
-    r.appendChild(el("div", "row-label", "小提示"));
     blocks.forEach(function (b, i) {
       var lines = b.split("\n"), head = lines.shift(), rest = lines.join("\n").trim();
       if (!rest) { r.appendChild(rich("div", "hint hint-flat", "💡 " + head)); return; }
@@ -496,25 +495,31 @@
     return new Date((ts + off) * 1000).toISOString().slice(0, 10);
   }
 
-  function ticketsRow(e, today) {
-    var rf = el("div", "row" + (today ? " tickets-today" : ""));
-    rf.appendChild(el("div", "row-label", today ? "🎫 今天要用的票券" : "票券"));
-    var fl = el("div", "files");
-    e.attachments.forEach(function (f) {
-      var b = el("a", "file-btn");
-      b.href = f.url;
-      b.addEventListener("click", function (ev) { ev.preventDefault(); openViewer(f); });
-      b.appendChild(el("span", null, f.is_image ? "🖼" : "📄"));
-      b.appendChild(el("span", null, f.name));
-      fl.appendChild(b);
+  /* 票券按鈕上的短名稱寫在檔名開頭：「短名 月-日 內容.pdf」→ 按鈕只寫短名（例：「ALL 12-22 來回車票.pdf」→ ALL）。
+     沒照這個格式的檔名：去掉日期和副檔名後整個顯示。完整檔名留在 aria-label 和檢視畫面。 */
+  function ticketLabel(name) {
+    var base = name.replace(/\.[A-Za-z0-9]{2,5}$/, "").trim();
+    var m = /^(\S{1,6}) \d{1,2}-\d{1,2}(?: |$)/.exec(base);
+    return m ? m[1] : base.replace(/^\d{1,2}-\d{1,2}\s+/, "");
+  }
+  function addTickets(acts, e, today) {
+    // 每張卡同一個順序：ALL 在最前面，其餘照短名排，每次都在差不多的位置
+    var files = e.attachments.map(function (f) { return { f: f, label: ticketLabel(f.name) }; });
+    files.sort(function (a, b) {
+      return (b.label === "ALL") - (a.label === "ALL") || a.label.localeCompare(b.label);
     });
-    rf.appendChild(fl);
-    return rf;
+    files.forEach(function (x, i) {
+      var f = x.f;
+      var b = el("a", "act tk" + (today ? " today" : ""));
+      b.href = f.url;
+      b.setAttribute("aria-label", "票券：" + f.name);
+      b.addEventListener("click", function (ev) { ev.preventDefault(); openViewer(f); });
+      if (!i) b.appendChild(el("span", null, "🎫"));      // 一排只放一個圖示，五張票才排得進一行
+      b.appendChild(el("span", "act-n", x.label));
+      acts.appendChild(b);
+    });
   }
 
-  // ---------------------------------------------------------- 即時資料
-  /* 火車誤點（Renfe）、天氣（Open-Meteo）、氣象警報（MeteoAlarm）。全部由伺服器的背景工作定時抓好、
-     放在 /api/state 的 live 裡；這裡只負責畫。沒有資料、資料太舊 → 什麼都不畫，絕不顯示錯誤。 */
   var TRAIN_FRESH = 600;            // 誤點資料超過 10 分鐘就不顯示
   var WX_STALE = 3 * 3600;          // 天氣超過 3 小時沒更新 → 字變淡
   var RENFE_RE = /\b(?:ave|avant|avlo|alvia|intercity|euromed|regional|renfe|md|ld)\b\W*\d{3,5}\b/i;
@@ -648,6 +653,8 @@
   }
   function badgeText(e, kind, now) {
     if (kind === "done") return "行程結束";
+    var go = kind === "next" ? leaveTs(e) : null;
+    if (go != null && go - now >= 60 && go - now < 12 * 3600) return leftText(go - now) + "後出門";
     var sec = (kind === "now" ? e.end_ts : e.start_ts) - now;
     var known = (kind === "next" || e.end_ts) && sec >= 60 && sec < 12 * 3600 && !trainLive(e, now);
     if (kind === "now") return known ? "現在・還剩 " + leftText(sec) : "現在";
@@ -663,6 +670,29 @@
     var today = Date.parse(dateIn(nowTs(), state.tripTz) + "T00:00:00Z");
     var d = Math.round((Date.parse(key + "T00:00:00Z") - today) / 86400000);
     return d === 0 ? "今天" : d === 1 ? "明天" : d === -1 ? "昨天" : "";
+  }
+
+  /* 搭車的卡：起站和到站上下對照，中間是車次和車程。沒填到站的不畫。 */
+  function tripRow(e) {
+    if (e.category !== "transport" || !e.arrival_place || !e.end_at || !e.location) return null;
+    var box = el("div", "row trip");
+    function stop(time, place) {
+      box.appendChild(el("span", "trip-t", time));
+      box.appendChild(el("span", "trip-dot"));
+      box.appendChild(el("span", "trip-p", place));
+    }
+    stop(e.time_label.slice(0, 5), splitLoc(e)[0]);
+    box.appendChild(el("span"));
+    box.appendChild(el("span", "trip-line"));
+    box.appendChild(el("span", "trip-mid", [e.service_no, e.platform, durText(e.end_ts - e.start_ts)].filter(Boolean).join("・")));
+    stop(e.end_at.slice(11, 16), e.arrival_place);
+    return box;
+  }
+  /* 出門的時刻：跟開始時間同一個時區，用兩個牆上時間的差往回推 */
+  function leaveTs(e) {
+    if (!/^\d\d:\d\d$/.test(e.leave_at || "")) return null;
+    var d = hmToMin(e.time_label.slice(0, 5)) - hmToMin(e.leave_at);
+    return e.start_ts - (d < 0 ? d + 1440 : d) * 60;
   }
 
   function buildCard(e, cls, focusKind, neighbours, dayLabel) {
@@ -698,13 +728,18 @@
       ht.appendChild(nb2);
     }
     var t = el("div", "card-time");
-    // 出門時間和開始時間是兩個數字：有值才顯示，不從開始時間推算
-    if (e.leave_at) {
-      var lv = el("span", "leave", "出門 " + e.leave_at);
+    // 出門時間和開始時間是兩個數字：有值才顯示，不從開始時間推算。已經開始的就不再提出門
+    var showLeave = e.leave_at && cls.indexOf("past") < 0 && !(focusKind === "now" && cls.indexOf("now") >= 0);
+    if (showLeave) {
+      var lv = el("span", "leave");
+      lv.appendChild(el("span", "t-word", "出門"));
+      lv.appendChild(el("span", "leave-t", e.leave_at));
       if (e.travel_note) lv.appendChild(el("span", "travel", e.travel_note));   // 走路還是公車、約幾分：模式和數字一起才有意義
       t.appendChild(lv);
     }
-    t.appendChild(el("span", null, e.time_label));
+    var st = el("span", "start-t");
+    st.appendChild(document.createTextNode(e.time_label));
+    t.appendChild(st);
     if (e.tz_label) t.appendChild(el("span", "tz-tag", e.tz_label));
     var tk = ticketState(e, nowTs());
     if (tk === "today" || tk === "ready") t.appendChild(el("span", "tk-chip" + (tk === "today" ? " today" : ""), "🎫 票券"));
@@ -716,7 +751,7 @@
     var hm = el("div", "head-main");
     hm.appendChild(el("div", "card-title", e.title));
     // 城市只在換城市（或一天的第一項）時寫：每張都寫一樣的字，等於沒寫
-    if (e.city && (dayLabel || neighbours.prevCity !== e.city)) hm.appendChild(el("div", "card-city", e.city));
+    if (e.city && (dayLabel || neighbours.prevCity !== e.city)) hm.appendChild(el("div", "card-city" + (e.arrival_place ? " has-trip" : ""), e.city));
     // 收合時就看得到要注意什麼（最多兩行）；展開後由完整的警告框接手
     if (e.warning && cls.indexOf("past") < 0) {
       var hwm = /^\s*(⚠|✔)️?\s*/.exec(e.warning), done = !!hwm && hwm[1] === "✔";
@@ -746,40 +781,50 @@
     var body = el("div", "card-body");
     // 「前一晚要準備」整段都是晚上的語氣（「今晚就放進包包」），只在晚間模式的那張卡出現，白天不顯示
     if (e.eve && neighbours.evening) body.appendChild(eveRow(e.eve));
-    // 今天要用的票放在內容最上面、加框：到了門口打開卡片第一眼就是票，不用往下找
-    var ticketRow = e.attachments.length ? ticketsRow(e, tk === "today") : null;
-    if (ticketRow && tk === "today") body.appendChild(ticketRow);
+    var trip = tripRow(e);
+    if (trip) body.appendChild(trip);
+    // 票券自己一排；下一排左邊是訂位代號，右邊是地圖、西文
+    if (tk) {
+      var tks = el("div", "acts tks");
+      addTickets(tks, e, tk === "today");
+    }
+    var acts = el("div", "acts");
+    if (e.code) {
+      var rc = el("div", "code-row");
+      rc.appendChild(el("span", "row-label", "訂位代號"));
+      rc.appendChild(el("span", "code-box", e.code));
+      acts.appendChild(rc);
+    }
     if (e.location) {
-      var r = el("div", "row");
-      var a = el("a", "maplink");
+      if (!trip) {
+        // 店名和地址寫完整：可以直接拿給別人看，不用點進地圖才知道全名
+        var loc = splitLoc(e), pl = el("div", "row place");
+        pl.appendChild(el("b", null, loc[0]));
+        if (loc[1]) pl.appendChild(el("span", "place-a", " " + loc[1]));
+        body.appendChild(pl);
+      }
+      var a = el("a", "act", "📍 地圖");
       a.href = mapsUrl(e.location);
-      a.target = "_blank";
-      a.rel = "noopener";
-      a.appendChild(el("span", null, "📍"));
-      a.appendChild(el("span", "loc", e.location));
-      a.appendChild(el("span", "arrow", "看地圖 ›"));
-      r.appendChild(a);
-      body.appendChild(r);
-      if (e.category === "hotel") body.appendChild(driverBtn(e));
+      if (!navigator.standalone) { a.target = "_blank"; a.rel = "noopener"; }     // 原因見 openMaps
+      acts.appendChild(a);
     }
     if (ES_CATS.indexOf(e.category) >= 0) {
-      var eb2 = el("button", "mini es-card", "西文");
+      var eb2 = el("button", "act", "💬 西文");
       eb2.type = "button";
       eb2.addEventListener("click", function (ev) { ev.stopPropagation(); openSpanish(e); });
-      body.appendChild(eb2);
+      acts.appendChild(eb2);
     }
-    if (e.code) {
-      var rc = el("div", "row");
-      rc.appendChild(el("div", "row-label", "訂位／訂單代號"));
-      rc.appendChild(el("div", "code-box", e.code));
-      body.appendChild(rc);
+    if (e.location && e.category === "hotel") {
+      var db = driverBtn(e);
+      db.className = "act";
+      acts.appendChild(db);
     }
-    if (ticketRow && tk !== "today") body.appendChild(ticketRow);
+    if (tk) body.appendChild(tks);
+    if (acts.firstChild) body.appendChild(acts);
     var hr = hintRow(e);
     if (hr) body.appendChild(hr);
     if (e.notes) {
       var rn = el("div", "row");
-      rn.appendChild(el("div", "row-label", "備註"));
       rn.appendChild(notesBlock(e));
       body.appendChild(rn);
     }
@@ -1868,7 +1913,7 @@
       d.addEventListener("click", function () { openDriver(nx); });
       var g = el("button", "es-navbtn", "🧭 導航");
       g.type = "button";
-      g.addEventListener("click", function () { window.open(navUrl(nx), "_blank", "noopener"); });
+      g.addEventListener("click", function () { openMaps(navUrl(nx)); });
       row.appendChild(d);
       row.appendChild(g);
       nextBlk.appendChild(row);
@@ -1917,10 +1962,16 @@
     if (next) openSpanish(next);
   }
 
+  /* 從主畫面開啟時不能用新視窗開地圖：iOS 會先開一個空白視窗再跳去 Google Maps，回來就停在空白頁
+     （WebKit bug 199029）。改在原視窗開連結，iOS 直接交給 Google Maps，這一頁留在原地。
+     一般瀏覽器分頁照舊開新分頁。 */
+  function openMaps(url) {
+    if (navigator.standalone) location.href = url;
+    else window.open(url, "_blank", "noopener");
+  }
   function openNav() {
     var e = currentEvent();
-    if (!e || !e.location) return;
-    window.open(navUrl(e), "_blank", "noopener");
+    if (e && e.location) openMaps(navUrl(e));
   }
 
   /* 沒住宿、或現在這一項沒填地點，對應的按鈕就藏起來。藏／現會讓頂欄多一排或少一排：
