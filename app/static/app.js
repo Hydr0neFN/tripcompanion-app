@@ -20,17 +20,15 @@
                 owner: false, user: "", pendingProposals: 0,
                 live: { trains: {}, weather: { days: {}, warnings: {} } } };
   var PEEK = 8;                 // 焦點卡離頂欄的距離（px）。原本是 64，讓前一張露臉；那條被壓暗的殘影擋視線，已拿掉
-  var focusEventId = null;      // 停在錨線上的那張 — 只換高亮，不動版面
-  var expandedEventId = null;   // 真正展開內容的那張 — 只在捲動停止時才換
-  var focusCard = null, expandedCard = null;
-  var io = null, settleTimer = null;
-  var swapping = false;         // settle() 進行中：擋掉自己造成的回呼
-  var TOP_WAIT = 400;           // 捲到頂後靜止多久才回到「現在」（ms）
+  var focusEventId = null;      // 壓在頂欄下緣的那張：決定頂欄日期、日期軌和「現在」按鈕，不影響版面
+  var focusCard = null;
+  var openCards = {};           // event id -> true：展開中的卡。只有點按、跳轉、「現在」換張時才會變
+  var io = null;
   var touching = false;         // 手指在螢幕上：手勢優先，程式一律讓位
-  var gliding = false, glideTimer = null;   // 停下後輕輕滑進錨線的那一段
-  var jumping = false, jumpTimer = null;    // 跳轉飛行中：誰都不准插手
-  var releaseTimer = null;                  // endJump 延後放開 swapping 的那一下
+  var jumping = false, jumpTimer = null;    // 跳轉飛行中
+  var releaseTimer = null, swapping = false;   // 剛落地的一小段：擋掉飛行途中排隊的 IO 回呼
   var jumpTargetId = null;
+  var FOLLOW_IDLE = 60000;      // 停在「現在」且這麼久沒碰螢幕，時間推進時才帶著畫面走（ms）
   var railRows = {};            // day_key -> 軌道上那一格
   var eventDay = {};            // event id -> day_key
   var lastNowId = null;         // 上一次時間軸算出來的「現在」是哪張
@@ -42,7 +40,10 @@
 
   var $timeline = document.getElementById("timeline");
   var $dayNow = document.getElementById("dayNow");
-  var $fab = document.getElementById("nowFab");
+  var $nowBtn = document.getElementById("nowBtn");
+  var $bottomBar = document.getElementById("bottomBar");
+  var $moreBtn = document.getElementById("moreBtn");
+  var $moreMenu = document.getElementById("moreMenu");
   var $rail = document.getElementById("rail");
   var $esBtn = document.getElementById("esBtn");
   var $homeBtn = document.getElementById("homeBtn");
@@ -243,7 +244,7 @@
     var shown = +box.dataset.shown, open = !!notesOpen[box.dataset.id];
     for (var i = 0; i < items.length; i++) items[i].hidden = !open && i >= shown;
     more.hidden = shown >= items.length;
-    more.textContent = open ? "收起 ▴" : "還有 " + (items.length - shown) + " 項 ▾";
+    more.textContent = open ? "收合 ▴" : "還有 " + (items.length - shown) + " 項 ▾";
   }
   /* 預覽預算：min(3 行, 可用高度的 12%)。字級放大時行高跟著長，只看「3 行」會讓卡片膨脹到把
      下一張擠下摺線；加上 12% 的上限就會自己收斂：小字看三行、特大字可能只看一項。
@@ -274,14 +275,20 @@
   function refitSoon() {
     clearTimeout(fitTimer);
     fitTimer = setTimeout(function run() {
-      if (touching || jumping || gliding || swapping || Date.now() - lastScrollAt < 250) {
+      if (touching || jumping || swapping || Date.now() - lastScrollAt < 250) {
         fitTimer = setTimeout(run, 250);
         return;
       }
       fitNotes();
     }, 150);
   }
-  window.addEventListener("resize", refitSoon);
+  /* iOS 網址列伸縮只改高度：那時重算會讓卡片在捲完之後自己變高變矮，所以只看寬度 */
+  var fitWidth = window.innerWidth;
+  window.addEventListener("resize", function () {
+    if (window.innerWidth === fitWidth) return;
+    fitWidth = window.innerWidth;
+    refitSoon();
+  });
   if (document.fonts && document.fonts.ready) document.fonts.ready.then(refitSoon);
   function hintRow(e) {
     var blocks = (e.hint || "").split(/\n\s*\n/).map(function (b) { return b.trim(); })
@@ -639,7 +646,8 @@
     if (tk === "today" || tk === "ready") t.appendChild(el("span", "tk-chip" + (tk === "today" ? " today" : ""), "🎫 票券"));
     ht.appendChild(t);
     head.appendChild(ht);
-    head.appendChild(el("div", "chev", "▾"));
+    head.setAttribute("aria-expanded", "false");
+    head.appendChild(el("div", "chev"));      // 「展開 ▾／收合 ▴」由 CSS 依展開狀態寫
     // 標題與城市橫跨整個卡寬：放在圖示旁邊只剩約 7 個字一行，地點名會被拆成三行
     var hm = el("div", "head-main");
     hm.appendChild(el("div", "card-title", e.title));
@@ -648,7 +656,7 @@
     var lr = liveRow(e, nowTs());
     if (lr) head.appendChild(lr);
     head.addEventListener("click", function () {
-      alignCard(card, true);    // 點哪張就把哪張滑到錨線上展開
+      setCardOpen(card, !card.classList.contains("settled"));   // 原地展開／收合，畫面不捲動
     });
     card.appendChild(head);
 
@@ -795,13 +803,15 @@
     var key = base + "#" + liveSig(now);
     if (key === lastRenderKey && !pendingScrollToNow) return;
     // 只有即時資料變了、而手指正在捲：版面高度不能在捲動中改，等放手後下一輪再畫
-    if ((touching || gliding || jumping) && lastRenderKey.indexOf(base + "#") === 0 && !pendingScrollToNow) return;
+    if ((touching || jumping || Date.now() - lastScrollAt < 250) && lastRenderKey.indexOf(base + "#") === 0 && !pendingScrollToNow) return;
     lastRenderKey = key;
 
     var anchor = topAnchor();
     paintAlert();
-    var followingNow = focusEventId != null && focusEventId === lastNowId;
-    focusCard = expandedCard = null;
+    // 停在「現在」、而且好一陣子沒碰手機 → 時間推進時帶著走；正在用的人畫面不動
+    var followingNow = !touching && !jumping && focusEventId != null && focusEventId === lastNowId &&
+      Date.now() - Math.max(lastTouchAt, lastScrollAt) > FOLLOW_IDLE;
+    focusCard = null;
     var frag = document.createDocumentFragment();
 
     if (state.owner && state.editing) {
@@ -856,7 +866,12 @@
       dlId = pendingDeepLinkId;
       pendingDeepLinkId = null;
       if (dlId != null) clearDeepLinkHash();
-      focusEventId = expandedEventId = (dlId != null && cardById(dlId)) ? dlId : nowId;
+      focusEventId = (dlId != null && cardById(dlId)) ? dlId : nowId;
+      openCards[focusEventId] = true;
+    }
+    if (nowId !== lastNowId) {
+      if (followingNow) delete openCards[lastNowId];
+      if (nowId != null) openCards[nowId] = true;      // 「現在」換到哪張，哪張就先展開
     }
     reattachState();
     setupObserver();
@@ -869,15 +884,14 @@
       } else {
         scrollToNow(false);
       }
-    } else if (followingNow) {
-      // 使用者本來就停在「現在」這張上 → 時間推進時帶著他一起走
-      scrollToNow(nowId !== lastNowId);
+    } else if (followingNow && nowId !== lastNowId) {
+      jumpToCard(cardById(nowId));
     } else if (anchor) {
       restoreAnchor(anchor);
     }
     lastNowId = nowId;
     buildRail(events, events[f.idx]);
-    updateFab();
+    updateNowBtn();
   }
 
   function highlightCard(card) {
@@ -908,8 +922,11 @@
   function reattachState() {
     focusCard = cardById(focusEventId);
     if (focusCard) focusCard.classList.add("focusview");
-    expandedCard = cardById(expandedEventId);
-    if (expandedCard) expandedCard.classList.add("settled");
+    paintDay();
+    for (var id in openCards) {
+      var c = cardById(id);
+      if (c) markOpen(c, true);
+    }
   }
 
   function headerBottom() {
@@ -920,7 +937,10 @@
      卡片往下展開時，這條線以上的東西完全不動 → 看起來才會順。 */
   function snapTop() { return headerBottom() + PEEK; }
   function applyScrollPadding() {
-    document.documentElement.style.scrollPaddingTop = snapTop() + "px";
+    var root = document.documentElement.style;
+    root.scrollPaddingTop = snapTop() + "px";
+    root.setProperty("--top-h", headerBottom() + "px");     // 日期軌夾在頂欄和底部列之間
+    root.setProperty("--bar-h", $bottomBar.getBoundingClientRect().height + "px");
   }
 
   /* 重建時要記住「畫面停在哪」。參考點直接取目前的焦點卡 —— 它是身分，不用去掃座標；
@@ -943,91 +963,67 @@
     alignCard($timeline.querySelector(".card.now"), smooth);
   }
 
-  /* 「回到現在」。不能只是 scrollTo 了事 —— 那樣會和進行中的 settle／glide 互相搶，
-     而且目標是用「出發前的版面」算的，抵達後 settle 一收合別張就落錯。
-     這裡把順序倒過來：先把版面弄成最終狀態，再算目標。 */
+  /* 展開／收合一張卡。卡頂不動，內容只往下長 —— 只在點按或跳轉時呼叫，捲動中絕不改版面（規則 0）。 */
+  function markOpen(card, open) {
+    card.classList.toggle("settled", open);
+    var head = card.querySelector(".card-head");
+    if (head) head.setAttribute("aria-expanded", open ? "true" : "false");
+  }
+  function setCardOpen(card, open, instant) {
+    if (!card || card.classList.contains("settled") === open) return;
+    if (open) {
+      openCards[card.dataset.id] = true;
+      card.style.setProperty("--fold-ms", (instant ? 0 : foldMs(card)) + "ms");
+    } else {
+      delete openCards[card.dataset.id];
+      foldInner(card);
+    }
+    markOpen(card, open);
+  }
+
   function goToNow() {
     jumpToCard($timeline.querySelector(".card.now"));
   }
 
-  /* 通用跳轉。日期軌和「回到現在」共用同一套：先把版面弄成最終狀態、瞬間補償讓
-     出發那一幀不動，再算落點平滑飛過去；飛行期間上鎖，誰都不准插手。 */
-  function jumpToCard(nowCard) {
-    if (!nowCard) return;
-
-    // 進行中的 settle 一律作廢，否則它的 scrollend 會把這次跳轉吃掉
-    clearTimeout(settleTimer);
+  /* 通用跳轉：底部「現在」、日期軌、總覽、連結共用。先把版面弄成最終狀態、瞬間補償讓
+     出發那一幀不動，再算落點平滑飛過去；飛行期間版面不變，手指一碰就取消。
+     keepFolded：日期軌只帶到那一天，不替使用者展開。 */
+  function jumpToCard(card, keepFolded) {
+    if (!card) return;
     clearTimeout(jumpTimer);
-    swapping = true;      // 飛行期間 IO 不准換焦點、settle 不准插隊
-    jumping = true;
+    clearTimeout(releaseTimer);
+    swapping = jumping = true;
 
-    /* 飛行期間把吸附關掉。proximity 對程式化捲動一樣生效，會把我們算好的落點
-       改吸到附近另一個吸附點 —— 那就是「差一兩張」。抵達後才恢復，那時已經正好
-       停在吸附點上，恢復是無動作的。 */
-    document.documentElement.style.scrollSnapType = "none";
-
-    /* 版面真的變成最終狀態，並瞬間補償，讓「出發前」這一幀畫面完全不動。
-       展開必須是瞬間的：動畫版會讓版面在飛行途中持續長高，落點就是算了也會過時。
-       這是 Rule 0 的同一條 —— 捲動進行中不改版面，包含我們自己發的平滑捲動。 */
-    var ref = focusCard || nowCard;
-    var refTop = ref.getBoundingClientRect().top;
-    var open = $timeline.querySelectorAll(".card.settled");
-    for (var i = 0; i < open.length; i++) {
-      if (open[i] !== nowCard) { foldInner(open[i]); open[i].classList.remove("settled"); }
+    if (!keepFolded) {
+      var ref = focusCard || card;
+      var refTop = ref.getBoundingClientRect().top;
+      setCardOpen(card, true, true);
+      var moved = ref.getBoundingClientRect().top - refTop;
+      if (moved) window.scrollTo({ top: Math.max(0, window.scrollY + moved), behavior: "auto" });
     }
-    expandCard(nowCard, true);
-    expandedCard = nowCard;
-    var moved = ref.getBoundingClientRect().top - refTop;
-    if (moved) window.scrollTo({ top: Math.max(0, window.scrollY + moved), behavior: "auto" });
-
-    applyFocus(nowCard);            // 焦點立刻歸位 → FAB 馬上收起來，回饋是即時的
-    expandedEventId = focusEventId;
+    applyFocus(card);               // 頂欄日期、日期軌、「現在」按鈕立刻反應
     jumpTargetId = focusEventId;
-    alignCard(nowCard, true);       // 版面已是最終狀態，這個落點不會再被改掉
+    alignCard(card, true);
     jumpTimer = setTimeout(endJump, 900);   // 沒有 scrollend 時的保險
   }
 
   function endJump() {
     if (!jumping) return;
     clearTimeout(jumpTimer);
-    clearTimeout(settleTimer);
     jumping = false;
     var target = cardById(jumpTargetId);
-    var tries = 0;
-
-    /* 先把狀態釘回目標。飛行途中 IO 的回呼是排隊的，會在 swapping 一放開就補打，
-       把焦點改成隔壁那張 —— 接著 settle() 就照那張鎖，於是永遠晚一張。 */
-    if (target) {
-      applyFocus(target);
-      var open = $timeline.querySelectorAll(".card.settled");
-      for (var i = 0; i < open.length; i++) {
-        if (open[i] !== target) { foldInner(open[i]); open[i].classList.remove("settled"); }
-      }
-      expandCard(target, true);
-      expandedCard = target;
-      expandedEventId = focusEventId;
-    }
-
-    /* 對齊後再量一次確認；版面若還有殘留變動，最多再修兩輪，直到誤差 ≤1px。 */
-    function correct() {
-      if (target) alignCard(target, false);
-      if (target && ++tries < 3 &&
-          Math.abs(target.getBoundingClientRect().top - snapTop()) > 1) {
-        requestAnimationFrame(correct);
-        return;
-      }
-      document.documentElement.style.scrollSnapType = "";   // 已經停在吸附點上，恢復是無動作的
-      updateFab();
-      /* swapping 晚一點才放，讓飛行途中排隊的 IO 回呼先被擋掉；
-         然後用現在的幾何重建 observer。 */
-      clearTimeout(releaseTimer);
-      releaseTimer = setTimeout(function () {
-        swapping = false;
-        setupObserver();
-        scheduleSettle();   // 放開之後要有人接手，否則停在半路沒人對齊
-      }, 60);
-    }
-    correct();
+    if (target) applyFocus(target);
+    /* 瀏覽器的平滑捲動有時會在這之後再推一小段 → 對齊後逐幀確認，連兩幀都準才算數 */
+    var tries = 0, good = 0;
+    (function correct() {
+      if (!target || jumping || !swapping) return;       // 手指碰了或又跳了：不搶
+      if (Math.abs(target.getBoundingClientRect().top - snapTop()) > 1) { good = 0; alignCard(target, false); }
+      else good++;
+      if (good < 2 && ++tries < 8) requestAnimationFrame(correct);
+    })();
+    /* swapping 晚一點才放：飛行途中排隊的 IO 回呼會把焦點改成隔壁那張 */
+    clearTimeout(releaseTimer);
+    releaseTimer = setTimeout(function () { swapping = false; setupObserver(); }, 200);
   }
 
   /* 誰停在錨線上，交給 IntersectionObserver 判斷 —— 捲動中每一幀零測量。
@@ -1065,6 +1061,10 @@
     }
   }
 
+  function paintDay() {
+    var ev = eventById(focusEventId);
+    if (ev) $dayNow.textContent = ev.day_label + (ev.city ? " " + ev.city : "");
+  }
   /* 只換高亮 — 邊框、陰影、透明度全是繪製屬性，不會 reflow。 */
   function applyFocus(card) {
     if (!card || card === focusCard) return false;
@@ -1072,170 +1072,23 @@
     focusCard = card;
     focusEventId = parseInt(card.dataset.id, 10);
     card.classList.add("focusview");
-    var ev = eventById(focusEventId);
-    if (ev) $dayNow.textContent = ev.day_label + (ev.city ? " " + ev.city : "");
-    updateFab();
+    paintDay();
+    updateNowBtn();
     updateRail();
     return true;
   }
 
   function setFocus(card) {
-    if (swapping || jumping || gliding) return;
-    if (!applyFocus(card)) return;
-    // 這裡刻意「不」展開。setFocus 只由 IntersectionObserver 觸發，也就是頁面正在動；
-    // 捲動中改任何一張卡的高度，吸附座標就會在減速軌跡底下漂移 —— 甩動被截斷、
-    // 停在兩張之間、日期線彈跳，全是這一件事的副作用。所有成熟實作都不做。
-    // 鎖定的視覺回饋改由 .focusview 提供（透明度／邊框／陰影，純繪製，零 reflow），
-    // 所以「已經停在這張了」是立刻看得到的，只有內容晚一拍到。
-    scheduleSettle();
+    if (swapping || jumping) return;
+    applyFocus(card);     // 只換日期和標示，不展開、不捲動
   }
 
-  /* 捲動停下來才換「展開的是哪一張」。收合是瞬間的（.settled 一拿掉
-     transition 宣告也跟著沒了），展開是動畫的；兩件事在同一幀做完，
-     再把焦點卡的頂端補回原位 → 使用者看不到任何跳動。 */
   /* 展開時長隨要長出來的高度走，但走對數：線性的話短卡快到看不見、
      長卡拖到不耐煩，對數把兩端都壓回同一個節奏帶。 */
   function foldMs(card) {
     var inner = card.querySelector(".fold-in");
     var dh = inner ? inner.scrollHeight : 0;
     return Math.round(Math.min(320, Math.max(150, 140 + 55 * Math.log(1 + dh / 80))));
-  }
-
-  /* 展開。只在 settle()（＝捲動已經停住）呼叫 —— 這是唯一安全的時機：
-     卡片不會再跑掉，長出來的高度全程都在錨線下方，上方一動也不動。 */
-  function expandCard(card, instant) {
-    if (!card || card.classList.contains("settled")) return;
-    card.style.setProperty("--fold-ms", (instant ? 0 : foldMs(card)) + "ms");
-    card.classList.add("settled");
-  }
-
-  /* 停下來要鎖哪一張。proximity 之下可能停在一張卡的下半部，這時該往前鎖下一張，
-     而不是倒退回這張的開頭。仍然是身分導向：從目前焦點出發，只比它和下一張的頂端
-     離錨線多遠 —— 正確答案只可能是這兩個之一，不必掃全部卡片。 */
-  function lockTarget(skipCurrent) {
-    if (!focusCard) return null;
-    var i = -1;
-    for (var k = 0; k < state.events.length; k++) {
-      if (state.events[k].id === focusEventId) { i = k; break; }
-    }
-    var line = snapTop();
-    // skipCurrent：人已經讀完這張高卡並往下捲 → 目標只能是下一張，不能選回這張自己的頂端
-    var best = skipCurrent ? null : focusCard;
-    var min = skipCurrent ? Infinity : Math.abs(focusCard.getBoundingClientRect().top - line);
-    /* 前後兩張都要比。只比下一張的話方向是單向的 —— 焦點一旦被帶到第 N+1 張，
-       就永遠回不到第 N 張，表現就是「永遠晚一張，從來不會早一張」。 */
-    [i > 0 && !skipCurrent ? state.events[i - 1] : null,
-     i >= 0 ? state.events[i + 1] : null].forEach(function (ev) {
-      var card = ev ? cardById(ev.id) : null;
-      if (!card) return;
-      var d = Math.abs(card.getBoundingClientRect().top - line);
-      if (d < min) { min = d; best = card; }
-    });
-    return best || focusCard;
-  }
-
-  /* 會推動版面的三件事 —— 收合別張、補償、滑進錨線 —— 才留到停下來做。
-
-     目標是誰？直接用 focusCard，也就是 IntersectionObserver 認定壓在錨線上的那一張。
-     這是身分，不是座標，不必再掃一次全部卡片去比距離。
-     （曾經有個 nearestCard() 在做這件事，那是 proximity 時代的遺留 —— 當時瀏覽器
-     可能停在兩張之間才需要「最近的」；改回 mandatory 之後，停下來一定是某張卡的
-     頂端貼在錨線上，IO 給的就是正確答案。） */
-  /* 正在讀一張比螢幕還高的卡（大字級下很常見）：錨線落在卡片裡面、卡頂已經在錨線上方一段、
-     底還在錨線下方一段 → 使用者是在卡片裡面往下讀，不是停在兩張之間。這時不能把卡滑回頂端，
-     也不能改選別張，否則「往下滑一點就被拉回卡頂」，下半張永遠看不到。
-     卡頂離錨線不到 24px 仍然照舊滑進去對齊（那是停在兩張之間）；卡底快滑過錨線（剩 120px）也照舊，
-     由下一張接手。 */
-  var sabProbe = null;       // 量 home indicator 的高度（env(safe-area-inset-bottom)）
-  function visibleBottom() {
-    if (!sabProbe) {
-      sabProbe = document.createElement("div");
-      sabProbe.style.cssText = "position:fixed;left:0;bottom:0;width:0;height:0;visibility:hidden;" +
-        "pointer-events:none;padding-bottom:env(safe-area-inset-bottom)";
-      document.body.appendChild(sabProbe);
-    }
-    var sab = parseFloat(getComputedStyle(sabProbe).paddingBottom) || 0;
-    return window.innerHeight - sab - 8;      // 手指真正看得到的最下緣
-  }
-  /* 「高」是相對真正看得到的範圍（扣掉 home indicator）：差幾十 px 蓋在 home indicator 下的卡也算高。
-     讀到的位置：卡頂已在錨線上方一段、卡底還在「錨線到螢幕底」的 65% 之下 → 還有東西沒看完，放著不動。
-     卡底進到上面 35%（卡尾巴整個看得到、下一張已經露出一大塊）→ settle 接手，往下一張滑進錨線：
-     這樣「再滑一下就是下一張」，不必把卡一路捲到只剩 120px 才換。 */
-  /* 一張比螢幕高的展開卡，人已經捲進去之後：
-       "read" — 還有東西沒看完（卡底在可見底部之下），或人是往回（往上）捲的 → 停在哪就留在哪，不拉回卡頂
-       "next" — 往下捲、卡尾已整個看得到 → 這時停手就滑到下一張（「再滑一下就是下一張」）
-       null   — 不是高卡，或還沒捲進去（卡頂離錨線 24px 內，照舊對齊），或已經捲出去（卡底過了錨線）
-     用「方向」決定，不用一條固定的百分比門檻：固定門檻在中間會留下一段「還是被拉回卡頂」的縫。
-     捲動當下就把 html.reading 打開（updateReading），瀏覽器自己的 proximity 吸附在手指放開的那一刻
-     不會搶先把畫面拉回卡頂；只靠 settle() 太晚了。 */
-  var scrollDir = 0, lastScrollY = window.scrollY;
-  function tallState(card) {
-    if (!card || card !== expandedCard) return null;
-    var line = snapTop(), vb = visibleBottom(), r = card.getBoundingClientRect();
-    if (!(r.height > vb - line) || !(r.top < line - 24) || !(r.bottom > line + 24)) return null;
-    if (r.bottom > vb || scrollDir < 0) return "read";
-    return "next";
-  }
-  function updateReading() {
-    var y = window.scrollY;
-    if (y !== lastScrollY) { scrollDir = y > lastScrollY ? 1 : -1; lastScrollY = y; }
-    if (jumping) return;
-    document.documentElement.classList.toggle("reading", !!tallState(focusCard));
-  }
-  function settle() {
-    if (swapping || touching || gliding || topPending) return;
-    var ts = tallState(focusCard);
-    if (ts === "read") { document.documentElement.classList.add("reading"); return; }
-    document.documentElement.classList.remove("reading");
-    var focus = lockTarget(ts === "next");
-    if (!focus) return;
-    var open = $timeline.querySelectorAll(".card.settled");
-    var extra = false;
-    for (var i = 0; i < open.length; i++) if (open[i] !== focus) extra = true;
-    var off = focus.getBoundingClientRect().top - snapTop();
-    if (!extra && focus === expandedCard && Math.abs(off) <= 2) return;
-
-    swapping = true;
-    applyFocus(focus);
-    var focusCard0 = focus;
-    var restTop = focus.getBoundingClientRect().top;   // 使用者實際停住的位置
-    for (var k = 0; k < open.length; k++) {
-      if (open[k] !== focus) { foldInner(open[k]); open[k].classList.remove("settled"); }
-    }
-    expandCard(focusCard0);
-    expandedCard = focusCard0;
-    expandedEventId = focusEventId;
-
-    /* (a) 收合別張造成的位移 —— 必須瞬間補掉，讓使用者看不見。
-           目標是「這張卡維持在剛才停住的位置」，不是跳到錨線。 */
-    var moved = focusCard0.getBoundingClientRect().top - restTop;
-    if (moved) window.scrollTo({ top: Math.max(0, window.scrollY + moved), behavior: "auto" });
-
-    /* (b) proximity 讓慣性跑完自己的曲線，代價是可能停在兩張之間 ——
-           最後這一段平滑滑進錨線，就是「車子滑行到底再輕輕停進位子」的收尾。
-           它是一個程式化的平滑捲動，會跟使用者的下一次滑動搶；能放心留著，
-           是因為 touchstart 那邊會取消它（見 yieldToTouch）。 */
-    if (Math.abs(restTop - snapTop()) > 2) {
-      gliding = true;
-      alignCard(focusCard0, true);
-      clearTimeout(glideTimer);
-      glideTimer = setTimeout(function () { gliding = false; swapping = false; }, 700);
-    } else {
-      requestAnimationFrame(function () { swapping = false; });
-    }
-  }
-  /* 沒有 scrollend 的瀏覽器（iOS < 17.4）用這個：位置沒變才算停。
-     慣性滑動與程式化的平滑捲動途中位置一直在變 → 自動重新等，
-     不會在半路呼叫 scrollBy 把捲動硬生生打斷。 */
-  function scheduleSettle() {
-    if (swapping || jumping || gliding) return;
-    clearTimeout(settleTimer);
-    var y = window.scrollY;
-    settleTimer = setTimeout(function () {
-      // 手指還按著時位置也是穩定的 —— 那不算「停下來」，等手放開再說
-      if (touching || window.scrollY !== y) { scheduleSettle(); return; }
-      settle();
-    }, 110);
   }
 
   function eventById(id) {
@@ -1301,7 +1154,7 @@
       if (isNow) row.setAttribute("aria-label", "現在：" + g.full);
       if (isNow) { row.classList.add("nowday"); passed = false; }
       else if (passed) row.classList.add("elapsed");
-      row.addEventListener("click", function () { jumpToCard(cardById(g.first)); });
+      row.addEventListener("click", function () { jumpToCard(cardById(g.first), true); });
       $rail.appendChild(row);
       railRows[g.key] = row;
     });
@@ -1315,9 +1168,11 @@
     }
   }
 
-  function updateFab() {
+  /* 離開「現在」時底部那顆亮金色（和日期軌的「現」同一個顏色），看得出按了會回去 */
+  function updateNowBtn() {
     var nowCard = $timeline.querySelector(".card.now");
-    $fab.hidden = !nowCard || nowCard === focusCard;
+    $nowBtn.disabled = !nowCard;
+    $nowBtn.classList.toggle("away", !!nowCard && nowCard !== focusCard);
   }
 
   /* 時鐘每 15 秒跳一次：更新總覽的「現在」線和頂欄快捷鍵。頂欄不再顯示時鐘；
@@ -1491,6 +1346,8 @@
     $pendingBtn.hidden = !(isOwner && state.pendingProposals > 0);
     if (state.pendingProposals > 0) $pendingBtn.textContent = "待審 " + state.pendingProposals;
     $myPropBtn.hidden = isOwner;
+    $moreBtn.classList.toggle("badge", !$pendingBtn.hidden);
+    $moreBtn.classList.toggle("on", isOwner && state.editing);
     if (headerBottom() !== h0) { applyScrollPadding(); setupObserver(); }
   }
 
@@ -1986,8 +1843,8 @@
   function updateQuick() {
     var h0 = headerBottom();
     var cur = currentEvent();
-    $homeBtn.hidden = !tonightLodging();
-    $navBtn.hidden = !(cur && cur.location);
+    $homeBtn.disabled = !tonightLodging();
+    $navBtn.disabled = !(cur && cur.location);
     if (headerBottom() !== h0) { applyScrollPadding(); setupObserver(); }
   }
   $esBtn.addEventListener("click", openSpanish);
@@ -3204,6 +3061,7 @@
     state.editing = !state.editing;
     $editToggle.textContent = state.editing ? "結束編輯" : "編輯";
     $editToggle.classList.toggle("on", state.editing);
+    $moreBtn.classList.toggle("on", state.editing);
     lastRenderKey = "";
     render();
   });
@@ -3220,85 +3078,61 @@
     openDeepLink(id);
   });
 
-  $fab.addEventListener("click", goToNow);
+  $nowBtn.addEventListener("click", goToNow);
+  function setMenu(open) {
+    $moreMenu.hidden = !open;
+    $moreBtn.setAttribute("aria-expanded", open ? "true" : "false");
+  }
+  $moreBtn.addEventListener("click", function () { setMenu($moreMenu.hidden); });
+  document.addEventListener("click", function (e) {      // 點選單裡的項目或別處都收起來
+    if (!$moreMenu.hidden && !$moreBtn.contains(e.target)) setMenu(false);
+  });
 
-  /* 手指一碰螢幕，程式的捲動一律讓位。沒有這個，上一次跳轉還在飛的平滑捲動
-     會把使用者的下一次滑動拉回舊落點 —— 就是「連續快滑時被彈回上一次的位置」。 */
-  function yieldToTouch() {
-    if (jumping || gliding) {
-      window.scrollTo({ top: window.scrollY, behavior: "auto" });   // 取消進行中的平滑捲動
-    }
+  /* 捲動完全交給瀏覽器：停在哪就留在哪，不吸附、不對齊、不自動展開。
+     程式只在 jumpToCard() 飛行中動捲動位置，手指一碰就取消。 */
+  var lastTouchAt = 0;
+  function cancelJump() {
+    if (!jumping && !swapping) return;
+    if (jumping) window.scrollTo({ top: window.scrollY, behavior: "auto" });
     clearTimeout(jumpTimer);
-    clearTimeout(glideTimer);
-    clearTimeout(settleTimer);
-    clearTimeout(releaseTimer);   // 跳轉的延後釋放也要作廢，否則會晚一步把 swapping 打開
-    clearTimeout(topTimer);       // 回到現在的等待期間碰螢幕 → 取消
-    topPending = false;
-    if (jumping) document.documentElement.style.scrollSnapType = "";
-    jumping = false;
-    gliding = false;
-    swapping = false;
+    clearTimeout(releaseTimer);
+    jumping = swapping = false;
+    setupObserver();             // 飛行中略過的焦點變化重新報一次
   }
   window.addEventListener("touchstart", function () {
     touching = true;
-    yieldToTouch();
-  }, { passive: true });
-  function endTouch() {
     lastTouchAt = Date.now();
-    if (!touching) return;
-    touching = false;
-    scheduleSettle();          // 手放開才開始等「真的停下來」
-  }
-  /* 點螢幕頂端（iOS 的狀態列）會把頁面瞬間捲到最上面，沒有任何手指在頁面上。
-     捲到頂、而且最近 2.5 秒沒有碰過螢幕、而且現在看的不是「現在」→ 靜止 TOP_WAIT（400ms）後回到現在。
-     使用者自己用手指一路捲上來的（有慣性、有觸控）不算；等的這段時間內再碰螢幕就取消。 */
-  var lastTouchAt = 0, topTimer = null, topPending = false;
-  function checkTop() {
-    if (topPending || window.scrollY > 2 || touching || jumping || Date.now() - lastTouchAt < 2500) return;
-    var nowCard = $timeline.querySelector(".card.now");
-    if (!nowCard || nowCard === focusCard) return;
-    /* 等候期間 settle() 必須讓開 —— 否則它會在 6ms 內把畫面滑回剛才的卡（實測），回到現在就永遠不會發生。 */
-    topPending = true;
-    clearTimeout(settleTimer);
-    topTimer = setTimeout(function () {
-      topPending = false;
-      if (window.scrollY <= 2 && !touching && !jumping) goToNow(); else scheduleSettle();
-    }, TOP_WAIT);
+    cancelJump();
+  }, { passive: true });
+  window.addEventListener("wheel", cancelJump, { passive: true });
+  function endTouch(e) {
+    lastTouchAt = Date.now();
+    touching = !!(e.touches && e.touches.length);
   }
   window.addEventListener("touchend", endTouch, { passive: true });
   window.addEventListener("touchcancel", endTouch, { passive: true });
-
   if ("onscrollend" in window) {
     window.addEventListener("scrollend", function () {
-      if (jumping) {
-        /* 補償那一下 scrollTo(auto) 自己也會發 scrollend —— 還沒到目標就不算飛完，
-           否則剩下的飛行會在無鎖狀態下進行。 */
-        var tgt = cardById(jumpTargetId);
-        if (tgt && Math.abs(tgt.getBoundingClientRect().top - snapTop()) > 2) return;
-        endJump();
-        return;
-      }
-      if (gliding) {                        // 滑進錨線那一段自己結束了
-        clearTimeout(glideTimer);
-        gliding = false;
-        swapping = false;
-        return;
-      }
-      if (touching) return;                 // 手指還在上面，這不算停下來
-      clearTimeout(settleTimer);            // 別讓保險計時器再跑一次
-      settle();
+      if (!jumping) return;
+      // 出發前那一下補償也會發 scrollend：還沒到目標就不算飛完
+      var tgt = cardById(jumpTargetId);
+      if (tgt && Math.abs(tgt.getBoundingClientRect().top - snapTop()) > 2) return;
+      endJump();
     });
   }
   window.addEventListener("scroll", function () {
     lastScrollAt = Date.now();
-    updateReading();
     reobserveIfViewportChanged();
-    scheduleSettle();
-    checkTop();
+    if (window.scrollY <= 2 && !jumping && !swapping) applyFocus($timeline.querySelector(".card"));
   }, { passive: true });
+  if (window.ResizeObserver) {
+    var barRO = new ResizeObserver(function () { applyScrollPadding(); setupObserver(); });
+    barRO.observe(document.querySelector(".topbar"));
+    barRO.observe($bottomBar);
+  }
   if (window.visualViewport) {
     window.visualViewport.addEventListener("resize", function () {
-      applyScrollPadding(); setupObserver(); refitSoon();
+      applyScrollPadding(); setupObserver();
     });
   }
   window.addEventListener("orientationchange", function () {

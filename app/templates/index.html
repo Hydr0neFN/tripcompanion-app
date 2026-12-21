@@ -17,14 +17,9 @@
 </head>
 <body{% if link_mode %} data-link="1"{% endif %}>
 <header class="topbar">
-  <div class="topbar-main">
-    <div class="trip-title" id="dayNow">{{ trip_title }}</div>
-  </div>
-  <div class="topbar-actions">
-    <button class="edit-toggle" id="overviewBtn" type="button" aria-haspopup="dialog">總覽</button>
-    <button class="edit-toggle" id="esBtn" type="button" aria-haspopup="dialog">西文</button>
-    <button class="edit-toggle" id="homeBtn" type="button" aria-haspopup="dialog" hidden>住處地址</button>
-    <button class="edit-toggle" id="navBtn" type="button" hidden>導航</button>
+  <div class="trip-title" id="dayNow">{{ trip_title }}</div>
+  <button class="more-btn" id="moreBtn" type="button" aria-label="更多功能" aria-expanded="false" aria-controls="moreMenu">⋯</button>
+  <div class="more-menu" id="moreMenu" hidden>
     <button class="edit-toggle pending-badge" id="pendingBtn" type="button" aria-haspopup="dialog" hidden>待審 0</button>
     <button class="edit-toggle" id="editToggle" type="button" hidden>編輯</button>
     <button class="edit-toggle" id="mcpBtn" type="button" aria-haspopup="dialog" hidden>Claude 連線</button>
@@ -39,7 +34,13 @@
 
 <nav class="rail" id="rail" aria-label="跳到某一天"></nav>
 
-<button class="now-fab" id="nowFab" type="button" hidden>回到現在</button>
+<nav class="bottombar" id="bottomBar" aria-label="常用功能">
+  <button class="bb" id="nowBtn" type="button" aria-label="回到現在的行程"><span class="bb-i" aria-hidden="true">🕒</span>現在</button>
+  <button class="bb" id="overviewBtn" type="button" aria-haspopup="dialog"><span class="bb-i" aria-hidden="true">🗓️</span>總覽</button>
+  <button class="bb" id="navBtn" type="button" aria-label="導航到現在的行程" disabled><span class="bb-i" aria-hidden="true">🧭</span>導航</button>
+  <button class="bb" id="homeBtn" type="button" aria-haspopup="dialog" aria-label="今晚住宿的地址" disabled><span class="bb-i" aria-hidden="true">🏨</span>住宿</button>
+  <button class="bb" id="esBtn" type="button" aria-haspopup="dialog" aria-label="西班牙文常用語"><span class="bb-i" aria-hidden="true">💬</span>西文</button>
+</nav>
 
 <div class="modal" id="modal" hidden>
   <div class="modal-box" role="dialog" aria-modal="true">

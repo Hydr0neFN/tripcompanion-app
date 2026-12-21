@@ -2,14 +2,14 @@
 
 # tripcompanion
 
-A phone-first trip timeline in the shape of Deutsche Bahn Navigator's *Travel Companion*, for one traveller: the event happening **now** stays open at a fixed anchor line, its neighbours collapse above and below, and the clock follows the **trip's** timezone, not the device's.
+A phone-first trip timeline in the shape of Deutsche Bahn Navigator's *Travel Companion*, for one traveller: the event happening **now** is open by default, any other card opens in place on a tap, and the clock follows the **trip's** timezone, not the device's.
 
 ## At a glance
 
 | Aspect | Detail |
 |---|---|
 | Problem | Mid-trip, you need to know which event is happening now, in the trip's timezone, with its booking code and ticket one tap away. |
-| What I built | An anchored timeline: the current card is locked open at a fixed line, its neighbours collapse above and below, and a swipe moves one card. |
+| What I built | A freely scrolling timeline: the current card is open, a tap opens any other card in place, and a bottom bar leads back to now. |
 | Demo data | 58 fictional events across 19 days and 3 timezones, dated well away from any real trip. |
 | Stack | FastAPI, SQLite, vanilla JS. No build step, no framework, no bundler — clone it, set a PIN, run it. |
 
@@ -32,12 +32,12 @@ on a device for 30 days; edits from other devices arrive on the next poll or whe
 
 ## What it does
 
-* **Anchored timeline.** One card is always locked at the anchor line (header + 64 px) and expanded.
-  A slow swipe advances one card; a fling coasts several and eases into place. Tap any collapsed card
-  to bring it to the anchor.
+* **Timeline.** Scrolls freely. The current event is open; tap any card to open or close it in place.
+* **Bottom bar:** 現在 (back to the current event, gold when you are away from it), 總覽, 導航, 住宿, 西文. Rarely used
+  functions are in the ⋯ menu of the header.
 * **Trip clock, not device clock.** The timeline advances on the server's trip-timezone clock, refreshed
   on load, every 30 s, and on `visibilitychange`. A phone set to the wrong timezone still shows the
-  right "now". A floating button returns to it from anywhere in the list.
+  right "now". The 現在 button returns to it from anywhere in the list.
 * **Per-event timezones.** Each event stores naive local time plus an IANA zone; ordering is by absolute
   instant. A return leg crossing three zones lands in the right order, and cards outside the trip's home
   zone are badged so a departure time is never misread as local.
@@ -53,7 +53,7 @@ on a device for 30 days; edits from other devices arrive on the next poll or whe
 * **Date rail** down the right edge: one cell per day, tinted cells showing how much of the trip has
   elapsed *by the clock*, a dot on today, an accent bar on the day being viewed. Tap a cell to jump to
   that day's first event.
-* **Overview.** The 總覽 button in the header opens a sheet with one compact row per event (time, icon,
+* **Overview.** The 總覽 button in the bottom bar opens a sheet with one compact row per event (time, icon,
   title) under day headers, and a gold line at the current time. Tap a row to jump to that card.
 * **One shared PIN, phone-style.** The site opens on a lock-screen keypad; one PIN unlocks the trip on that
   device for 30 days. The header has no edit toggle since 2026-12-13: itinerary edits go through the API
@@ -62,66 +62,16 @@ on a device for 30 days; edits from other devices arrive on the next poll or whe
 
 ## The scroll interaction
 
-Worth reading before changing anything. Each rule below was arrived at by shipping the opposite and watching it fail.
+Scrolling belongs to the browser. There is no scroll snap, no glide after release and no automatic expansion.
+An earlier version locked one card at an anchor line; a short swipe then sprang back to its start and the page
+kept moving after every release, so it was removed on 2026-12-21.
 
-> **Rule 0 — no card's layout height may change while a scroll is in progress.**
-> That includes a scroll the page itself started.
-
-Changing an item's height mid-scroll makes snap coordinates drift under the deceleration trajectory, so the
-browser miscalculates where it is stopping: jitter while scrolling, bouncing at layout seams, then flings that stop
-short of the card they should reach. This is not a quirk of this codebase — it is why no mature implementation does
-it. DB Navigator (`RecyclerView` + a `LinearSnapHelper` subclass), Apple Wallet
-(`targetContentOffset(forProposedContentOffset:withScrollingVelocity:)` + `CATransform3D`), Apple/Google Maps transit
-step cards (`PagerSnapHelper`), iOS `UIPickerView` (fixed `rowHeight` plus an X-axis 3D rotation), Embla, keen-slider
-and Swiper (virtual transforms over a static snap-point array) all keep item heights fixed, animate only
-`transform`/`opacity`, and defer real expansion to scroll-end. Everything below follows from that.
-
-1. **The anchor geometry must be constant.** Header text is `white-space: nowrap`; a wrapped second line makes
-   it taller, moves the anchor, and leaves an `IntersectionObserver` built with the old value watching a different
-   line than alignment uses — they disagree by exactly one card. Rebuild it when the anchor moves, not only on viewport resize.
-2. **Focus and expansion are separate.** An `IntersectionObserver` on a 4 px band at the anchor decides
-   focus, with zero measurement per frame. `.focusview` changes only opacity, border and shadow — paint,
-   never layout. Type sizes and margins are identical focused or not. **No `transform: scale` on a snap
-   target**: the snap area is the *transformed* border box, so scaling reintroduces the drift.
-3. **Expansion happens only at rest.** `.settled` is what actually expands, and only `settle()` adds it.
-   Rest is detected via `scrollend`; on browsers without it (iOS < 17.4) a 110 ms timer re-arms until the
-   position stops changing **and** no finger is down — a held finger is stationary too. Never call
-   `scrollTo`/`scrollBy` during momentum; WebKit kills the inertia outright.
-4. **Compensate the swap in the same frame.** The outgoing card collapses instantly (removing `.settled`
-   removes its transition with it), the incoming one animates open, and the focused card's top is restored
-   in the same frame, so nothing appears to jump. `.timeline` carries `padding-top: 50dvh` so this
-   compensation still has room near the top of the list.
-5. **Snap is `proximity`, not `mandatory`.** `mandatory` requires the resting position to be a snap point,
-   so with snap points every few hundred pixels the browser corrects the fling target the instant the
-   finger lifts and momentum never runs. `proximity` lets the fling coast its own curve; the cost is that
-   it can rest between two cards.
-6. **`settle()` glides into the anchor** — the fix for the cost of rule 5. `lockTarget()` picks the card by
-   comparing the current focus against its immediate neighbours only; the answer can only be one of those,
-   so nothing scans the list.
-7. **Touch always wins.** `touchstart` cancels any in-flight programmatic scroll and clears every lock;
-   `settle()` refuses to run while a finger is down. Without it the glide from swipe *n* drags the view back
-   during swipe *n+1*: momentum will not build and the page snaps back to the previous landing. **Rules 5,
-   6 and 7 are one package — keep all three or none.** A glide without touch-yield fights the user;
-   touch-yield without a glide forces `mandatory` back, which costs the coast.
-8. **A programmatic smooth scroll is also "a scroll in progress".** Jumps (back-to-now, date rail) share one
-   path, and it needs five guards — each fixing a different cause of the same symptom, *lands exactly one
-   card late, never early*:
-   * disable snapping for the flight (`scroll-snap-type: none`, restored on arrival and again if the
-     user interrupts) — `proximity` applies to programmatic scrolls too and re-targets the landing;
-   * expand the target **instantly**, or an animated expand keeps changing layout mid-flight and the
-     target computed at t=0 is already stale;
-   * verify arrival before ending the jump — the compensation `scrollTo({behavior:"auto"})` issued a few
-     lines earlier fires its *own* `scrollend`, which otherwise ends the flight before it starts;
-   * re-pin state on arrival and release the lock late, because `IntersectionObserver` callbacks queue
-     during the flight and land the instant the lock clears, overwriting focus with a neighbour;
-   * make the neighbour comparison **symmetric**. Comparing only forward makes the error
-     one-directional: once focus is nudged on, it can never come back. A one-directional error is the
-     tell that something upstream is corrupting state, not that the arithmetic is slightly off.
-9. **Day labels live inside cards** (`.day-tag`). A standalone separator left a ~76 px run with no snap
-   target, which is where day-boundary bouncing came from. `.add-here` likewise needs `scroll-snap-align`.
-10. **Expand duration is logarithmic in content height:** `140 + 55·ln(1 + Δh/80)`, clamped to 150–320 ms.
-    Linear scaling makes short cards flash and tall cards drag; the log curve pulls both ends into the same
-    rhythm. Content fades in over a fixed 180 ms — only the *length* should track height.
+1. **No card changes height during a scroll,** including a scroll that the page starts. Cards open and close only on a tap or a jump.
+2. **A tap opens a card in place.** The top of the card does not move. Several cards can stay open. The current event is open by default.
+3. **Focus is only a label.** An `IntersectionObserver` on a 4 px band below the header sets the header date, the date rail and the state of the 現在 button. It changes no layout.
+4. **All jumps use `jumpToCard()`** (現在, date rail, overview, deep links). It opens the target at once, compensates the shift in the same frame, then scrolls. `scrollend` must check that the target arrived, because the compensation fires its own `scrollend`. The observer lock is released late, because queued callbacks would move the focus to a neighbour.
+5. **Touch always wins.** `touchstart` or `wheel` cancels a jump in flight.
+6. **When the current event changes,** the page follows only if it rests on the old one and nobody touched it for 60 s.
 
 ## Build / run
 
@@ -306,12 +256,7 @@ deploy/tripcompanion.service
 
 ## Limits and open items
 
-With `proximity`, "one slow swipe = exactly one card" is a browser heuristic plus the glide rather than a
-guarantee; coasting was chosen over the guarantee, and tightening it again costs the coast, so the two are
-mutually exclusive. Not done yet, worth considering: CSS scroll-driven animations (`animation-timeline:
-view()`) would move the focus highlight entirely to the compositor and replace the observer, and CSS
-Scroll Snap 2's `scrollsnapchange` / `scrollsnapchanging` would replace rest detection. Both need testing
-on the actual target iOS version — do not trust a support table alone.
+The scroll was tested with emulated touch in Chromium and with WebKit on a desktop, not in an automated test on a real iPhone.
 
 ## License
 
