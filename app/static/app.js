@@ -204,18 +204,54 @@
      禮儀、「這裡怎麼運作」放這裡；會壞事的（日期、關門時間）留在 warning，永遠攤開。 */
   var hintOpen = {}, notesOpen = {};
 
-  /* 備註：以換行為一項。收合時露出開頭的完整項目 —— 3 行內放得下幾項就放幾項（至少 1 項），
+  /* 備註：以換行為一項。收合時露出開頭的完整項目 —— 預算內放得下幾項就放幾項（至少 1 項），
      永遠切在項目邊界，不寫摘要、不做漸層；剩下的只用數字說「還有 N 項」。
      全部放得下（或只有 1 項）就完全不摺。實際放幾項要量版面，所以排版完才由 fitNotes() 決定。 */
-  var NOTES_LINES = 3;
+  /* 備註的排版（只改呈現，不改文字）：
+     - 一項裡有兩個以上「 → 」＝有先後順序 → 編號步驟
+     - 其餘在句號後換行，一句一行；括號、引號、<b> 裡面的句號不拆 */
+  function splitTop(text, isCut) {
+    var out = [], cur = "", depth = 0, bold = false;
+    for (var i = 0; i < text.length; i++) {
+      if (text.substr(i, 3) === "<b>") bold = true;
+      if (text.substr(i, 4) === "</b>") bold = false;
+      var ch = text.charAt(i);
+      if ("（(「『【".indexOf(ch) >= 0) depth++;
+      if ("）)」』】".indexOf(ch) >= 0) depth = Math.max(0, depth - 1);
+      var n = depth || bold ? 0 : isCut(text, i);      // n = 要吃掉幾個字元當分隔
+      if (n) { out.push(cur); cur = ""; i += n - 1; continue; }
+      cur += ch;
+      if (ch === "。" && !depth && !bold && isCut === cutNone) { out.push(cur); cur = ""; }
+    }
+    out.push(cur);
+    return out.map(function (t) { return t.trim(); }).filter(Boolean);
+  }
+  function cutNone() { return 0; }
+  function cutArrow(t, i) { return t.substr(i, 3) === " → " ? 3 : 0; }
+  function noteItem(text) {
+    var box = el("div", "notes note-item");
+    var steps = splitTop(text, cutArrow);
+    if (steps.length >= 3) {
+      // 開頭的「<b>預留：</b>」是這串步驟的名稱，不是第一步
+      var lead = /^(<b>[^<]{1,12}[：:]<\/b>|[^<：:，。]{1,8}[：:])\s*(.+)$/.exec(steps[0]);
+      if (lead) { box.appendChild(rich("div", "note-lead", lead[1])); steps[0] = lead[2]; }
+      var ol = el("ol", "note-steps");
+      steps.forEach(function (s) { ol.appendChild(rich("li", null, s)); });
+      box.appendChild(ol);
+      return box;
+    }
+    splitTop(text, cutNone).forEach(function (s) { box.appendChild(rich("div", "note-line", s)); });
+    return box;
+  }
+  var NOTES_LINES = 8;
   function notesBlock(e) {
     var items = String(e.notes || "").split("\n").map(function (t) { return t.trim(); })
       .filter(Boolean);
     var box = el("div", "notes-box");
-    if (items.length < 2) { box.appendChild(rich("div", "notes", items[0] || "")); return box; }
+    if (items.length < 2) { box.appendChild(noteItem(items[0] || "")); return box; }
     box.classList.add("notes-fold");
     box.dataset.id = e.id;
-    items.forEach(function (t) { box.appendChild(rich("div", "notes note-item", t)); });
+    items.forEach(function (t) { box.appendChild(noteItem(t)); });
     var more = el("button", "note-more");
     more.type = "button";
     more.hidden = true;
@@ -246,9 +282,8 @@
     more.hidden = shown >= items.length;
     more.textContent = open ? "收合 ▴" : "還有 " + (items.length - shown) + " 項 ▾";
   }
-  /* 預覽預算：min(3 行, 可用高度的 12%)。字級放大時行高跟著長，只看「3 行」會讓卡片膨脹到把
-     下一張擠下摺線；加上 12% 的上限就會自己收斂：小字看三行、特大字可能只看一項。
-     全部在 runtime 量，沒有斷點、沒有字數常數。先全部量完（一次 reflow）、再一起寫。 */
+  /* 預覽預算：min(8 行, 可用高度的 35%)。卡片是使用者自己點開的，所以大多數備註直接看完，
+     只有特別長的才摺。全部在 runtime 量；先量完（一次 reflow）、再一起寫。 */
   function fitNotes() {
     var boxes = Array.prototype.slice.call($timeline.querySelectorAll(".notes-fold"));
     if (!boxes.length) return;
@@ -258,13 +293,14 @@
       var items = box.querySelectorAll(".note-item");
       for (var i = 0; i < items.length; i++) items[i].hidden = false;
       var lh = parseFloat(getComputedStyle(items[0]).lineHeight) || 24;
-      var budget = Math.min(NOTES_LINES * lh, 0.12 * usable) + 1;
+      var budget = Math.min(NOTES_LINES * lh, 0.35 * usable) + 1;
       var sum = items[0].offsetHeight, shown = 1;
       for (var k = 1; k < items.length; k++) {
         sum += items[k].offsetHeight;
         if (sum <= budget) shown = k + 1;
         else break;
       }
+      if (items.length - shown === 1) shown = items.length;     // 只剩一項就直接給看，不必多點一次
       return shown;
     });
     boxes.forEach(function (box, i) { box.dataset.shown = plan[i]; applyNotes(box); });
@@ -601,6 +637,30 @@
     return p.join(",") + "~" + days.join(",") + "~" + JSON.stringify(w.warnings);
   }
 
+  /* 「現在」卡的標籤：直接寫還有多久。沒填結束時間、火車有即時資料（可能誤點）或隔太久時不猜。 */
+  function leftText(sec) {
+    var m = Math.ceil(sec / 60), h = Math.floor(m / 60);
+    return (h ? h + " 小時" : "") + (h && m % 60 ? " " : "") + (m % 60 || !h ? m % 60 + " 分鐘" : "");
+  }
+  function badgeText(e, kind, now) {
+    if (kind === "done") return "行程結束";
+    var sec = (kind === "now" ? e.end_ts : e.start_ts) - now;
+    var known = (kind === "next" || e.end_ts) && sec >= 60 && sec < 12 * 3600 && !trainLive(e, now);
+    if (kind === "now") return known ? "現在・還剩 " + leftText(sec) : "現在";
+    return known ? leftText(sec) + "後開始" : "下一個行程";
+  }
+  function tickBadge() {
+    var b = $timeline.querySelector(".now-badge[data-kind]"), e = eventById(lastNowId);
+    if (!b || !e) return;
+    var t = badgeText(e, b.dataset.kind, nowTs());
+    if (b.textContent !== t) b.textContent = t;
+  }
+  function dayWord(key) {
+    var today = Date.parse(dateIn(nowTs(), state.tripTz) + "T00:00:00Z");
+    var d = Math.round((Date.parse(key + "T00:00:00Z") - today) / 86400000);
+    return d === 0 ? "今天" : d === 1 ? "明天" : d === -1 ? "昨天" : "";
+  }
+
   function buildCard(e, cls, focusKind, neighbours, dayLabel) {
     var cat = CAT[e.category] || CAT.sight;
     var card = el("article", "card " + cls);
@@ -610,7 +670,8 @@
     // 日期標籤放在卡片「裡面」。獨立的分隔元素會在時間軸上留下一段沒有吸附點的
     // 空隙，mandatory 吸附在那裡判定容易翻面，正是日期線附近彈跳的來源。
     if (dayLabel) {
-      var dt = el("div", "day-tag", dayLabel);
+      var word = dayWord(e.day_key);
+      var dt = el("div", "day-tag" + (word === "今天" ? " today" : ""), (word ? word + "・" : "") + dayLabel);
       var wx = wxNode(e.day_key, "day-wx");
       if (wx) dt.appendChild(wx);
       card.appendChild(dt);
@@ -627,10 +688,10 @@
 
     var ht = el("div", "head-top");
     if (cls.indexOf("now") >= 0) {
-      ht.appendChild(el("div", "now-badge",
-        focusKind === "now" ? "現在" :
-        focusKind === "next" ? (neighbours.evening && neighbours.evening.items.length ? "今晚準備" : "即將開始") :
-        "行程結束"));
+      var prep = focusKind === "next" && neighbours.evening && neighbours.evening.items.length;
+      var nb2 = el("div", "now-badge", prep ? "今晚準備" : badgeText(e, focusKind, nowTs()));
+      if (!prep) nb2.dataset.kind = focusKind;
+      ht.appendChild(nb2);
     }
     var t = el("div", "card-time");
     // 出門時間和開始時間是兩個數字：有值才顯示，不從開始時間推算
@@ -641,7 +702,6 @@
     }
     t.appendChild(el("span", null, e.time_label));
     if (e.tz_label) t.appendChild(el("span", "tz-tag", e.tz_label));
-    if (e.warning) t.appendChild(el("span", "tz-tag warn-chip", "⚠ 注意"));
     var tk = ticketState(e, nowTs());
     if (tk === "today" || tk === "ready") t.appendChild(el("span", "tk-chip" + (tk === "today" ? " today" : ""), "🎫 票券"));
     ht.appendChild(t);
@@ -651,7 +711,14 @@
     // 標題與城市橫跨整個卡寬：放在圖示旁邊只剩約 7 個字一行，地點名會被拆成三行
     var hm = el("div", "head-main");
     hm.appendChild(el("div", "card-title", e.title));
-    if (e.city) hm.appendChild(el("div", "card-city", cat.label + "・" + e.city));
+    // 城市只在換城市（或一天的第一項）時寫：每張都寫一樣的字，等於沒寫
+    if (e.city && (dayLabel || neighbours.prevCity !== e.city)) hm.appendChild(el("div", "card-city", e.city));
+    // 收合時就看得到要注意什麼（最多兩行）；展開後由完整的警告框接手
+    if (e.warning && cls.indexOf("past") < 0) {
+      var hwm = /^\s*(⚠|✔)️?\s*/.exec(e.warning), done = !!hwm && hwm[1] === "✔";
+      hm.appendChild(rich("div", "head-warn" + (done ? " done" : ""),
+        (done ? "✔ " : "⚠ ") + (hwm ? e.warning.slice(hwm[0].length) : e.warning)));
+    }
     head.appendChild(hm);
     var lr = liveRow(e, nowTs());
     if (lr) head.appendChild(lr);
@@ -849,6 +916,7 @@
       frag.appendChild(buildCard(e, cls, f.kind, {
         prevSame: prev && prev.start_at === e.start_at && prev.tz === e.tz ? prev : null,
         nextSame: next && next.start_at === e.start_at && next.tz === e.tz ? next : null,
+        prevCity: prev ? prev.city : "",
         evening: isFocus ? evening : null,
         endOfDay: evening && e.id === evening.prevId ? evening : null
       }, dayLabel));
@@ -1003,8 +1071,15 @@
     }
     applyFocus(card);               // 頂欄日期、日期軌、「現在」按鈕立刻反應
     jumpTargetId = focusEventId;
-    alignCard(card, true);
-    jumpTimer = setTimeout(endJump, 900);   // 沒有 scrollend 時的保險
+    /* 遠的直接到、近的才滑過去：長距離平滑捲動又慢，WebKit 偶爾還會停在半路 */
+    var far = Math.abs(card.getBoundingClientRect().top - snapTop()) > 2.5 * window.innerHeight;
+    alignCard(card, !far);
+    if (far) { endJump(); return; }
+    var started = Date.now();
+    jumpTimer = setTimeout(function wait() {   // 沒有 scrollend 時的保險：還在捲就再等
+      if (Date.now() - lastScrollAt < 150 && Date.now() - started < 4000) { jumpTimer = setTimeout(wait, 100); return; }
+      endJump();
+    }, 700);
   }
 
   function endJump() {
@@ -1023,7 +1098,11 @@
     })();
     /* swapping 晚一點才放：飛行途中排隊的 IO 回呼會把焦點改成隔壁那張 */
     clearTimeout(releaseTimer);
-    releaseTimer = setTimeout(function () { swapping = false; setupObserver(); }, 200);
+    releaseTimer = setTimeout(function () {
+      if (target && !touching && Math.abs(target.getBoundingClientRect().top - snapTop()) > 1) alignCard(target, false);
+      swapping = false;
+      setupObserver();
+    }, 200);
   }
 
   /* 誰停在錨線上，交給 IntersectionObserver 判斷 —— 捲動中每一幀零測量。
@@ -1182,6 +1261,7 @@
     if (overviewOpen) updateOverview();
     refreshSpanish();
     updateQuick();
+    tickBadge();
   }
   /* 現在的牆上時間 "MM/DD HH:MM" 和它的時區名稱。總覽的「現在」線用。 */
   function clockNow() {
