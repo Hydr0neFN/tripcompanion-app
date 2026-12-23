@@ -46,7 +46,7 @@ Owners edit directly. Everyone else can only file a suggestion, which an owner a
 ```bash
 git clone https://github.com/Hydr0neFN/tripcompanion-app && cd tripcompanion-app
 python3 -m venv .venv
-.venv/bin/python -m pip install -r requirements.txt      # Windows: .venv\Scripts\python
+.venv/bin/python -m pip install -r requirements-dev.txt  # Windows: .venv\Scripts\python
 .venv/bin/python selfcheck.py                            # ends with SELFCHECK: PASS
 TRIPCOMPANION_PIN=1234 TC_DEBUG_NOW=1 .venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8101
 ```
@@ -102,7 +102,7 @@ The first version locked one card to an anchor line and opened it for you. A sho
 
 - Scrolling was tried with emulated touch in Chromium and with desktop WebKit. No automated test runs on a real iPhone.
 - Run one worker. Rate-limit counters live in process memory.
-- The Python tests (`test_*.py`) also need `httpx2`, which `requirements.txt` does not list.
+- The Python tests (`test_*.py`) need `pip install -r requirements-dev.txt`; run them with `python -m unittest` on Linux or macOS.
 
 ## License
 

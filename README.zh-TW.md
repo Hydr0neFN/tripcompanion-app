@@ -46,7 +46,7 @@ owner 可以直接改行程，其他人只能提建議，由 owner 核准或退�
 ```bash
 git clone https://github.com/Hydr0neFN/tripcompanion-app && cd tripcompanion-app
 python3 -m venv .venv
-.venv/bin/python -m pip install -r requirements.txt      # Windows: .venv\Scripts\python
+.venv/bin/python -m pip install -r requirements-dev.txt  # Windows: .venv\Scripts\python
 .venv/bin/python selfcheck.py                            # 最後一行要是 SELFCHECK: PASS
 TRIPCOMPANION_PIN=1234 TC_DEBUG_NOW=1 .venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8101
 ```
@@ -102,7 +102,7 @@ fetch('/api/auth', {method: 'POST', headers: {'Content-Type': 'application/json'
 
 - 捲動只用 Chromium 模擬觸控和桌機版 WebKit 試過，沒有在實體 iPhone 上跑自動測試。
 - 只開一個 worker，限速計數器放在程序的記憶體裡。
-- Python 測試（`test_*.py`）還需要 `httpx2`，`requirements.txt` 沒列。
+- 跑 Python 測試（`test_*.py`）前先 `pip install -r requirements-dev.txt`，再用 `python -m unittest` 執行（Linux 或 macOS）。
 
 ## 授權
 
