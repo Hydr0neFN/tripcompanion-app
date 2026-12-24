@@ -37,9 +37,9 @@ flowchart LR
   C["claude.ai connector"] -->|"read, propose"| A
 ```
 
-**The web page has no PIN screen.** It was removed on 2026-12-17, when my install moved behind a passkey gate. A browser now signs in through that gate (a reverse proxy that adds a signed `X-HGN-Gate` header) or through an [invite link](deploy/funnel.md). A PIN is still required at startup and still works over the API, which is how the local quick start below gets you in.
+**The web page has no PIN screen.** It was removed on 2026-12-17; my install had been behind a passkey gate since 2026-12-10. A browser now signs in through that gate (a reverse proxy that adds a signed `X-HGN-Gate` header) or through an [invite link](deploy/funnel.md). A PIN is still required at startup and still works over the API, which is how the local quick start below gets you in.
 
-Owners edit directly. Everyone else can only file a suggestion, which an owner approves or rejects. Set `TRIPCOMPANION_OWNER_LABELS` to say who the owners are; if it is empty, everyone who signs in through the gate or PIN is one. Family members can also ask Claude about the trip through a [read-only connector](docs/mcp.md).
+Owners edit directly. Everyone else can only file a suggestion, which an owner approves or rejects. Set `TRIPCOMPANION_OWNER_LABELS` to say who the owners are; if it is empty, everyone who signs in through the gate or PIN is one. Family members can also ask Claude about the trip through [a connector](docs/mcp.md) that can read the trip and file suggestions, but cannot edit it.
 
 ## Run it
 

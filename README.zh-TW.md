@@ -37,9 +37,9 @@ flowchart LR
   C["claude.ai 連接器"] -->|"唯讀、提建議"| A
 ```
 
-**網頁上沒有輸入 PIN 的畫面。** 我自己那套改放在 passkey gate 後面之後，2026-12-17 就拿掉了。現在瀏覽器要嘛走 gate（反向代理加上簽章過的 `X-HGN-Gate` 標頭），要嘛用[邀請連結](deploy/funnel.md)。啟動時仍然一定要設 PIN，API 也還接受 PIN 登入，下面的本機試跑就是靠它登入。
+**網頁上沒有輸入 PIN 的畫面。** 這個畫面在 2026-12-17 拿掉了；我自己那套從 2026-12-10 起就放在 passkey gate 後面。現在瀏覽器要嘛走 gate（反向代理加上簽章過的 `X-HGN-Gate` 標頭），要嘛用[邀請連結](deploy/funnel.md)。啟動時仍然一定要設 PIN，API 也還接受 PIN 登入，下面的本機試跑就是靠它登入。
 
-owner 可以直接改行程，其他人只能提建議，由 owner 核准或退回。誰是 owner 用 `TRIPCOMPANION_OWNER_LABELS` 指定；沒設的話，從 gate 或 PIN 進來的人全都算。家人也可以透過[唯讀連接器](docs/mcp.zh-TW.md)直接問 Claude 行程。
+owner 可以直接改行程，其他人只能提建議，由 owner 核准或退回。誰是 owner 用 `TRIPCOMPANION_OWNER_LABELS` 指定；沒設或留空的話，從 gate 或 PIN 進來的人全都算。家人也可以透過[連接器](docs/mcp.zh-TW.md)，直接向 Claude 問行程；它看得到行程、也能提建議，但改不了行程。
 
 ## 跑起來
 
