@@ -392,7 +392,7 @@
     var endWall = alarmMax || (wall < "08:00" ? wall : "08:00");
     var endsAt = Date.parse(nx.day_key + "T" + endWall + ":00Z") / 1000 - offNx;
     if (now >= endsAt) return null;
-    var today = dayKeyIn(nx, now), tomorrow = dayKeyIn(nx, now + 86400);
+    var today = dayKeyIn(nx, now), tomorrow = nextDayKey(today);
     return {
       word: nx.day_key === today ? "今天" : nx.day_key === tomorrow ? "明天" : "下一天",
       date: prev.day_key, prevId: prev.id, nextId: nx.id,
@@ -489,10 +489,21 @@
   }
 
   /* 「今天」要用那個事件自己時區的日期，不是旅程時鐘的：伊斯坦堡 00:30 時馬德里還是前一天，
-     用馬德里日期會把兩小時後的紅眼班機叫成「明天」。偏移從它的牆上時間與 UTC 時刻反推。 */
+     用馬德里日期會把兩小時後的紅眼班機叫成「明天」。行程開始時的偏移量可能和現在不同。 */
   function dayKeyIn(e, ts) {
+    var key = e.tz && dateIn(ts, e.tz);
+    if (key) return key;
+    // 裝置不認得這個時區時，才用行程開始時的偏移量估算。
     var off = Date.parse(e.start_at + ":00Z") / 1000 - e.start_ts;
     return new Date((ts + off) * 1000).toISOString().slice(0, 10);
+  }
+
+  // 在當地日期上加一天。切換夏令時間時，經過 24 小時可能還在今天，也可能已經是後天。
+  function nextDayKey(key) {
+    if (!key) return "";
+    var d = new Date(key + "T00:00:00Z");
+    d.setUTCDate(d.getUTCDate() + 1);
+    return d.toISOString().slice(0, 10);
   }
 
   /* 票券按鈕上的短名稱寫在檔名開頭：「短名 月-日 內容.pdf」→ 按鈕只寫短名（例：「ALL 12-22 來回車票.pdf」→ ALL）。
@@ -580,8 +591,8 @@
   }
   /* 今天、明天的警報（旅程時區的日期），已按等級排好 */
   function activeWarnings() {
-    var now = nowTs(), out = [];
-    [dateIn(now, state.tripTz), dateIn(now + 86400, state.tripTz)].forEach(function (d) {
+    var today = dateIn(nowTs(), state.tripTz), out = [];
+    [today, nextDayKey(today)].forEach(function (d) {
       (state.live.weather.warnings[d] || []).forEach(function (w) {
         if (!out.some(function (x) { return x.title === w.title && x.onset === w.onset; })) out.push(w);
       });

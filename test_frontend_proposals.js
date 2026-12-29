@@ -89,6 +89,39 @@ vm.runInContext(tl[0] + "\nthis.ticketLabel = ticketLabel;", ctx);
  ["Luggage QR code.png", "Luggage QR code"], ["平面圖 12-23 博物館.pdf", "平面圖"]].forEach(([n, want]) =>
   assert.strictEqual(ctx.ticketLabel(n), want));
 
+// Weather and overnight prep both need the next local calendar date across DST.
+const madrid = "Europe/Madrid";
+const trip = { tripTz: madrid, nightPrep: [], live: { weather: {} } };
+const dates = { state: trip };
+vm.createContext(dates);
+const dateFns = src.match(/function (?:dateIn|dayKeyIn|nextDayKey|activeWarnings|eveningInfo)\([^\n]*\) \{[\s\S]*?\n  \}/g);
+vm.runInContext(dateFns.join("\n"), dates);
+const epoch = iso => Date.parse(iso) / 1000;
+for (const [instant, tomorrow] of [
+  ["2026-03-28T22:30Z", "2026-03-29"], // 23:30, 24 hours later it is already Monday
+  ["2026-10-24T22:30Z", "2026-10-26"], // 00:30 Sunday, 24 hours later it is still Sunday
+  ["2026-12-31T19:00Z", "2027-01-01"]
+]) {
+  dates.nowTs = () => epoch(instant);
+  trip.live.weather.warnings = { [tomorrow]: [{ title: "Rain", level: "yellow" }] };
+  assert.strictEqual(dates.activeWarnings().length, 1, tomorrow);
+}
+
+// The event uses summer time, but it's still Saturday night in its timezone.
+const events = [
+  { id: 1, day_key: "2026-03-28", start_at: "2026-03-28T15:00", tz: madrid,
+    start_ts: epoch("2026-03-28T14:00Z"), end_ts: epoch("2026-03-28T15:00Z") },
+  { id: 2, day_key: "2026-03-29", start_at: "2026-03-29T08:30", tz: madrid,
+    start_ts: epoch("2026-03-29T06:30Z") }
+];
+const focus = { kind: "next", idx: 1 };
+assert.strictEqual(dates.eveningInfo(events, focus, epoch("2026-03-28T22:30Z")).word, "明天");
+assert.strictEqual(dates.eveningInfo(events, focus, epoch("2026-03-28T23:30Z")).word, "今天");
+
+// Before the autumn clock change the 08:30 event is already on today's date.
+const autumn = { tz: madrid, start_at: "2026-10-25T08:30", start_ts: epoch("2026-10-25T07:30Z") };
+assert.strictEqual(dates.dayKeyIn(autumn, epoch("2026-10-24T22:30Z")), "2026-10-25");
+
 // Required topbar controls in index.html
 ["pendingBtn", "editToggle", "mcpBtn", "myPropBtn"].forEach((id) => {
   assert(html.includes('id="' + id + '"'), "missing in index.html: #" + id);
